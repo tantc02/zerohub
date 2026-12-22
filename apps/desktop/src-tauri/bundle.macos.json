@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/zerohub-helper",
+      "binaries/netbird"
+    ],
+    "resources": {
+      "binaries/LICENSE-netbird.txt": "licenses/NetBird.txt",
+      "../../../LICENSE": "licenses/ZeroHub.txt"
+    }
+  }
+}

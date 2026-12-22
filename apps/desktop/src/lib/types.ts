@@ -1,0 +1,119 @@
+// Mirrors crates/zerohub-core/src/model.rs and src-tauri/src/{state,settings}.rs.
+
+export type Hue =
+  | "blue" | "orange" | "teal" | "pink" | "purple" | "gray" | "green" | "indigo"
+  | "cyan" | "red" | "amber" | "crimson" | "violet" | "brown" | "grass";
+
+export type State = "off" | "connecting" | "needs_login" | "connected" | "error";
+
+export interface Options {
+  auto_connect: boolean;
+  accept_routes: boolean;
+  use_dns: boolean;
+  allow_ssh: boolean;
+  block_inbound: boolean;
+  quantum_resistant: boolean;
+}
+
+export interface Peer {
+  name: string;
+  ip: string;
+  link: "direct" | "relayed" | "connecting" | "idle" | "offline";
+  latency_ms: number | null;
+  /** Unix time of the last change of `link`. */
+  since: number | null;
+  rx_bytes: number;
+  tx_bytes: number;
+}
+
+export interface Route {
+  id: string;
+  range: string | null;
+  domains: string[];
+  via: string | null;
+  selected: boolean;
+  enabled: boolean;
+}
+
+export interface Network {
+  id: string;
+  provider: "netbird";
+  name: string;
+  management_url: string;
+  hue: Hue;
+  managed: boolean;
+  wanted: boolean;
+  options: Options;
+  state: State;
+  login_url: string | null;
+  error: string | null;
+  address: string | null;
+  fqdn: string | null;
+  interface: string | null;
+  wg_port: number | null;
+  peers: Peer[];
+  rx_rate: number;
+  tx_rate: number;
+  routes: Route[];
+  dns: { domain: string; server: string }[];
+  warnings: string[];
+}
+
+export interface Overlap {
+  range: string;
+  networks: string[];
+  winner: string;
+  can_choose: boolean;
+}
+
+export interface ExitChoice {
+  network: string;
+  route: string;
+}
+
+export interface Overview {
+  helper_version: string;
+  networks: Network[];
+  overlaps: Overlap[];
+  exit: ExitChoice | null;
+  events: { at: number; network: string; message: string }[];
+  next: { interface: string; wg_port: number } | null;
+}
+
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  material: "clear" | "regular" | "solid";
+  density: "comfortable" | "compact";
+  refraction: boolean;
+  tray: boolean;
+  notify: boolean;
+}
+
+export interface Snapshot {
+  platform: "macos" | "windows";
+  version: string;
+  helper: "ready" | "missing" | "outdated";
+  overview: Overview;
+  settings: Settings;
+  launch_at_login: boolean;
+  reduce_transparency: boolean;
+  /** Profiles of an installed NetBird that are not in ZeroHub yet. */
+  importable: number;
+}
+
+/** Changes the web view may ask the helper for. Everything else has a command of its own. */
+export type Change =
+  | { cmd: "disconnect"; id: string }
+  | { cmd: "connect_all" }
+  | { cmd: "disconnect_all" }
+  | { cmd: "set_options"; id: string; options: Options }
+  | { cmd: "set_route"; id: string; route: string; enabled: boolean }
+  | { cmd: "set_exit"; exit: ExitChoice | null }
+  | { cmd: "set_winner"; range: string; id: string };
+
+export interface NewNetwork {
+  name: string;
+  management_url: string;
+  hue: Hue;
+  setup_key: string | null;
+}

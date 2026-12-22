@@ -1,0 +1,73 @@
+diff --git a/client/firewall/uspfilter/interface_allower_windows.go b/client/firewall/uspfilter/interface_allower_windows.go
+index 4cd0fe9..c1c234e 100644
+--- a/client/firewall/uspfilter/interface_allower_windows.go
++++ b/client/firewall/uspfilter/interface_allower_windows.go
+@@ -2,6 +2,7 @@ package uspfilter
+ 
+ import (
+ 	"fmt"
++	"os"
+ 	"os/exec"
+ 	"syscall"
+ 
+@@ -15,11 +16,24 @@ import (
+ type action string
+ 
+ const (
+-	addRule          action = "add"
+-	deleteRule       action = "delete"
+-	firewallRuleName        = "Netbird"
++	addRule    action = "add"
++	deleteRule action = "delete"
++
++	defaultFirewallRuleName = "Netbird"
++	// envFirewallRuleName overrides the rule name. Daemons sharing a name share one rule,
++	// which only allows the address of the first and goes away when any of them stops.
++	envFirewallRuleName = "NB_WINDOWS_FIREWALL_RULE_NAME"
+ )
+ 
++var firewallRuleName = getFirewallRuleName()
++
++func getFirewallRuleName() string {
++	if v := os.Getenv(envFirewallRuleName); v != "" {
++		return v
++	}
++	return defaultFirewallRuleName
++}
++
+ // WindowsInterfaceAllower opens the NetBird interface in the Windows firewall
+ // via netsh advfirewall rules. It implements InterfaceAllower for the userspace
+ // firewall on Windows.
+diff --git a/client/iface/device/device_windows.go b/client/iface/device/device_windows.go
+index 4e9dd1e..296cd70 100644
+--- a/client/iface/device/device_windows.go
++++ b/client/iface/device/device_windows.go
+@@ -3,6 +3,7 @@ package device
+ import (
+ 	"fmt"
+ 	"net/netip"
++	"os"
+ 
+ 	log "github.com/sirupsen/logrus"
+ 	"golang.org/x/sys/windows"
+@@ -17,6 +18,10 @@ import (
+ 
+ const defaultWindowsGUIDSTring = "{f2f29e61-d91f-4d76-8151-119b20c4bdeb}"
+ 
++// envAdapterGUID overrides the adapter GUID. Windows allows one adapter per GUID, so a
++// second daemon on the same host needs its own.
++const envAdapterGUID = "NB_WINDOWS_ADAPTER_GUID"
++
+ type TunDevice struct {
+ 	name    string
+ 	address wgaddr.Address
+@@ -45,6 +50,9 @@ func NewTunDevice(name string, address wgaddr.Address, port int, key string, mtu
+ 
+ func getGUID() (windows.GUID, error) {
+ 	guidString := defaultWindowsGUIDSTring
++	if v := os.Getenv(envAdapterGUID); v != "" {
++		guidString = v
++	}
+ 	if CustomWindowsGUIDString != "" {
+ 		guidString = CustomWindowsGUIDString
+ 	}

@@ -1,0 +1,72 @@
+# Architecture
+
+## Why several daemons
+
+A NetBird daemon holds one connection; profiles only switch between networks
+([netbird#446](https://github.com/netbirdio/netbird/issues/446)). ZeroHub runs one lightly
+patched daemon per network and does the parts they cannot do alone: keep them apart, decide who
+gets a contested route, and write DNS.
+
+| Shared by default | How ZeroHub separates it |
+|---|---|
+| Socket, state, logs | `--daemon-addr`, `NB_STATE_DIR`, `NB_RUNTIME_DIR`, `--log-file` per network |
+| Interface, WireGuard port | `utun101…` or `zerohub1…`, and a free UDP port |
+| Host routes (macOS) | A daemon removes every route with its flag on connect. The included build runs without a flag and removes nothing: `patches/netbird/0002` |
+| Scoped default route (macOS) | Not installed, `NB_USE_LEGACY_ROUTING` |
+| DNS | Off in the daemons. The helper writes one `scutil` key or set of NRPT rules per network |
+| SSH config | `NB_DISABLE_SSH_CONFIG` |
+| Network adapter and firewall rule (Windows) | A GUID and a name per network: `patches/netbird/0001` |
+
+## Processes
+
+```
+apps/desktop          crates/zerohub-helper                netbird × n
+web view ── Tauri ──  LaunchDaemon (root)          ── gRPC over a socket or pipe
+          commands    Windows service (SYSTEM)        only the helper can open
+```
+
+- **Web view.** Draws a snapshot and sends requests by id. No plugin is reachable from it.
+- **App.** Runs as the user. Polls the helper, updates the tray icon and notifications, asks
+  before destructive steps, opens login pages, and installs the helper.
+- **Helper.** Supervises the daemons and is the only place that stores networks. Answers one JSON
+  line per connection, see `Request` in `crates/zerohub-core/src/model.rs`.
+
+## Code
+
+| Module | Purpose |
+|---|---|
+| `core/model.rs` | Types on disk and on the wire, validation of names and addresses |
+| `core/provider` | `Engine` starts and prepares a client, `Session` talks to a running one. NetBird is the only implementation |
+| `core/arbiter.rs` | Which network gets which route, domain and exit node. No I/O |
+| `core/dns.rs` | Which domains go to which server |
+| `helper/manager.rs` | Handles requests |
+| `helper/task.rs` | One per network: start, log in, follow, restart |
+| `helper/board.rs` | What the interface sees, and recent events |
+| `helper/platform` | Service, permissions and DNS of each system |
+| `desktop/src-tauri/state.rs` | The snapshot and its loop |
+| `desktop/src-tauri/window.rs`, `tray.rs` | Windows, native materials, tray |
+
+## Routes
+
+NetBird switches on every route it receives, exit nodes included. Before each connect the helper
+therefore writes `deselect_all` to the daemon's state, and then selects what the arbiter allows:
+
+1. A range offered by several networks goes to the one the user chose, else to the one connected
+   first. The installed NetBird client always wins, because ZeroHub does not control it.
+2. An exit node is used only if chosen, and only one.
+3. When the winner disconnects, the next network takes over.
+
+Two networks whose own address ranges overlap cannot be connected together. NetBird picks a random
+/16 out of 64, so this is rare; an administrator can change the range.
+
+## DNS
+
+Each network answers for its domains. If two use the same one, such as `netbird.selfhosted`, the
+first connected answers and the other shows a warning. Nameserver groups that match every domain
+are not applied.
+
+## Adding a provider
+
+Add a variant to `Provider`, implement `Engine` and `Session`, and return it from
+`provider::engine`. Then add it to the Add network dialog. See [providers.md](providers.md) for
+what is known about the next ones.

@@ -1,0 +1,15 @@
+diff --git a/client/internal/routemanager/systemops/systemops_unix.go b/client/internal/routemanager/systemops/systemops_unix.go
+index 2d3f9b6..0771b93 100644
+--- a/client/internal/routemanager/systemops/systemops_unix.go
++++ b/client/internal/routemanager/systemops/systemops_unix.go
+@@ -34,6 +34,10 @@ var routeProtoFlag int
+ 
+ func init() {
+ 	switch os.Getenv(envRouteProtoFlag) {
++	case "0":
++		// Unmarked: nothing is flushed. There are only three flags, so hosts with more
++		// daemons need a way to run without removing each other's routes.
++		routeProtoFlag = 0
+ 	case "2":
+ 		routeProtoFlag = unix.RTF_PROTO2
+ 	case "3":

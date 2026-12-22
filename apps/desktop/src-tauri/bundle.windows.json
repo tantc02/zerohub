@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/zerohub-helper",
+      "binaries/netbird"
+    ],
+    "resources": {
+      "binaries/wintun.dll": "wintun.dll",
+      "binaries/LICENSE-netbird.txt": "licenses/NetBird.txt",
+      "binaries/LICENSE-wintun.txt": "licenses/Wintun.txt",
+      "../../../LICENSE": "licenses/ZeroHub.txt"
+    }
+  }
+}

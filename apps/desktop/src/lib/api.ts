@@ -1,0 +1,60 @@
+import type { Change, NewNetwork, Settings, Snapshot } from "./types";
+
+export interface Backend {
+  label: "main" | "tray";
+  snapshot(): Promise<Snapshot>;
+  subscribe(listener: (s: Snapshot) => void): Promise<() => void>;
+  change(change: Change): Promise<void>;
+  /** `browser`: the login goes on in the browser. */
+  addNetwork(network: NewNetwork): Promise<{ id: string; browser: boolean }>;
+  importProfiles(): Promise<void>;
+  /** Connects. True if the network asked for a login and the browser was opened. */
+  connect(id: string): Promise<boolean>;
+  /** Gives up a login. `forget` also removes the network that was just added. */
+  cancelLogin(id: string, forget: boolean): Promise<void>;
+  removeNetwork(id: string): Promise<void>;
+  copyAddress(id: string): Promise<void>;
+  openConsole(id: string): Promise<void>;
+  setSettings(settings: Settings): Promise<void>;
+  setLaunchAtLogin(on: boolean): Promise<void>;
+  openMain(): Promise<void>;
+  quit(): Promise<void>;
+  resizeTray(height: number): Promise<void>;
+  ready(): Promise<void>;
+  windowAction(action: "minimize" | "toggleMaximize" | "close"): Promise<void>;
+}
+
+async function tauri(): Promise<Backend> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { listen } = await import("@tauri-apps/api/event");
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const window = getCurrentWindow();
+  return {
+    label: window.label === "tray" ? "tray" : "main",
+    snapshot: () => invoke("snapshot"),
+    subscribe: (listener) => listen<Snapshot>("snapshot", (e) => listener(e.payload)),
+    change: (change) => invoke("change", { change }),
+    addNetwork: (network) => invoke("add_network", { network }),
+    importProfiles: () => invoke("import_profiles"),
+    connect: (id) => invoke("connect", { id }),
+    cancelLogin: (id, forget) => invoke("cancel_login", { id, forget }),
+    removeNetwork: (id) => invoke("remove_network", { id }),
+    copyAddress: (id) => invoke("copy_address", { id }),
+    openConsole: (id) => invoke("open_console", { id }),
+    setSettings: (settings) => invoke("set_settings", { settings }),
+    setLaunchAtLogin: (on) => invoke("set_launch_at_login", { on }),
+    openMain: () => invoke("open_main"),
+    quit: () => invoke("quit"),
+    resizeTray: (height) => invoke("resize_tray", { height }),
+    ready: () => window.show(),
+    windowAction: (action) => window[action](),
+  };
+}
+
+export async function backend(): Promise<Backend> {
+  // `pnpm dev` in a plain browser shows the interface with made-up data.
+  if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
+    return (await import("../dev/mock")).mock();
+  }
+  return tauri();
+}

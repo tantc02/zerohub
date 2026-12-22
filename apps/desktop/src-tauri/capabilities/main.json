@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the main window may call. Plugins are only used from Rust.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-show",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "allow-snapshot",
+    "allow-change",
+    "allow-add-network",
+    "allow-import-profiles",
+    "allow-connect",
+    "allow-cancel-login",
+    "allow-remove-network",
+    "allow-copy-address",
+    "allow-open-console",
+    "allow-set-settings",
+    "allow-set-launch-at-login"
+  ]
+}

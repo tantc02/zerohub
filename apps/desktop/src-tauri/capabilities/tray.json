@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray",
+  "description": "What the tray panel may call.",
+  "windows": ["tray"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-snapshot",
+    "allow-change",
+    "allow-connect",
+    "allow-open-main",
+    "allow-quit",
+    "allow-resize-tray"
+  ]
+}
