@@ -1,11 +1,11 @@
-import type { Change, NewNetwork, Settings, Snapshot } from "./types";
+import type { Change, NewNetwork, Outcome, Settings, Snapshot } from "./types";
 
 export interface Backend {
   label: "main" | "tray";
   snapshot(): Promise<Snapshot>;
   subscribe(listener: (s: Snapshot) => void): Promise<() => void>;
   change(change: Change): Promise<void>;
-  /** `browser`: the login goes on in the browser. */
+  /** `browser`: the login goes on in the browser. Rejects with an `AddError`. */
   addNetwork(network: NewNetwork): Promise<{ id: string; browser: boolean }>;
   importProfiles(): Promise<void>;
   /** Connects. True if the network asked for a login and the browser was opened. */
@@ -14,6 +14,10 @@ export interface Backend {
   cancelLogin(id: string, forget: boolean): Promise<void>;
   removeNetwork(id: string): Promise<void>;
   copyAddress(id: string): Promise<void>;
+  copyDetails(id: string): Promise<void>;
+  installHelper(): Promise<Outcome>;
+  installNetbird(): Promise<Outcome>;
+  restartHelper(): Promise<Outcome>;
   openConsole(id: string): Promise<void>;
   setSettings(settings: Settings): Promise<void>;
   setLaunchAtLogin(on: boolean): Promise<void>;
@@ -40,6 +44,10 @@ async function tauri(): Promise<Backend> {
     cancelLogin: (id, forget) => invoke("cancel_login", { id, forget }),
     removeNetwork: (id) => invoke("remove_network", { id }),
     copyAddress: (id) => invoke("copy_address", { id }),
+    copyDetails: (id) => invoke("copy_details", { id }),
+    installHelper: () => invoke("install_helper"),
+    installNetbird: () => invoke("install_netbird"),
+    restartHelper: () => invoke("restart_helper"),
     openConsole: (id) => invoke("open_console", { id }),
     setSettings: (settings) => invoke("set_settings", { settings }),
     setLaunchAtLogin: (on) => invoke("set_launch_at_login", { on }),

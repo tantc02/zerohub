@@ -6,14 +6,14 @@ use std::time::Duration;
 use anyhow::Result;
 use tokio::io::{AsyncRead, AsyncWrite};
 use zerohub_core::ipc::{read_request, write_line};
-use zerohub_core::model::Response;
+use zerohub_core::model::{Fault, Response};
 
 use crate::manager::Manager;
 
 async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, manager: Arc<Manager>) -> Result<()> {
     let response = match tokio::time::timeout(Duration::from_secs(10), read_request(&mut stream)).await? {
         Ok(request) => manager.handle(request).await,
-        Err(e) => Response::Error { message: format!("{e:#}") },
+        Err(e) => Response::Error { problem: Fault::problem_of(&e), message: format!("{e:#}") },
     };
     write_line(&mut stream, &response).await
 }

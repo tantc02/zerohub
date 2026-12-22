@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use ipnet::IpNet;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use zerohub_core::model::{
-    ExitChoice, Hue, Network, NextNetwork, Options, Overview, Provider, Request, Response, SYSTEM_ID, State,
+    ExitChoice, Fault, Hue, Network, NextNetwork, Options, Overview, Provider, Request, Response, SYSTEM_ID, State,
     validate_management_url, validate_name,
 };
 use zerohub_core::provider::{Binary, Mode, Paths, engine};
@@ -70,7 +70,7 @@ impl Manager {
     }
 
     pub async fn handle(&self, request: Request) -> Response {
-        self.dispatch(request).await.unwrap_or_else(|e| Response::Error { message: format!("{e:#}") })
+        self.dispatch(request).await.unwrap_or_else(|e| Response::Error { problem: Fault::problem_of(&e), message: format!("{e:#}") })
     }
 
     async fn dispatch(&self, request: Request) -> Result<Response> {
@@ -93,6 +93,7 @@ impl Manager {
                 return self.view(&id);
             }
             Request::Remove { id } => self.remove(&id).await?,
+            Request::Rename { id, name } => self.rename(&id, &name).await?,
             Request::ConnectAll { auto_only } => self.connect_all(auto_only).await?,
             Request::DisconnectAll => self.disconnect_all().await?,
             Request::SetOptions { id, options } => self.set_options(&id, options).await?,
@@ -162,14 +163,17 @@ impl Manager {
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
-        let mut inner = self.inner.lock().await;
-        inner.store.get(id)?;
-        if let Some(task) = inner.tasks.remove(id) {
-            let (tx, rx) = oneshot::channel();
-            if task.send(Order::Stop { forget: true, reply: tx }).await.is_ok() {
-                let _ = rx.await;
-            }
+        let task = {
+            let mut inner = self.inner.lock().await;
+            inner.store.get(id)?;
+            inner.tasks.remove(id).context("the network is being removed")?
+        };
+        // Its server may take a while to answer. The other networks do not wait for that.
+        let (tx, rx) = oneshot::channel();
+        if task.send(Order::Stop { forget: true, reply: tx }).await.is_ok() {
+            let _ = rx.await;
         }
+        let mut inner = self.inner.lock().await;
         // `get` found the id in our own list, so this stays inside the state directory.
         let dir = self.shared.cfg.paths.state.join(id);
         if dir.exists() {
@@ -186,6 +190,17 @@ impl Manager {
         board.preferences = inner.store.data.preferences.clone();
         board.views.remove(id);
         board.events.retain(|e| e.network != id);
+        Ok(())
+    }
+
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        validate_name(name)?;
+        let name = name.trim().to_owned();
+        self.update(id, |net| net.name.clone_from(&name)).await?;
+        // The task follows in its own time; whoever asked sees the new name right away.
+        if let Some(view) = self.shared.board().views.get_mut(id) {
+            view.name = name;
+        }
         Ok(())
     }
 
@@ -220,8 +235,10 @@ impl Manager {
         for id in ids {
             // A network that is on, or waits for the user, is left alone.
             let state = self.shared.board().views.get(&id).map(|v| v.state);
-            if matches!(state, Some(State::Off | State::Error)) {
-                inner.tasks[&id].send(Order::Start).await.ok();
+            if matches!(state, Some(State::Off | State::Error))
+                && let Some(task) = inner.tasks.get(&id)
+            {
+                task.send(Order::Start).await.ok();
             }
         }
         Ok(())
@@ -253,7 +270,9 @@ impl Manager {
         change(net);
         let net = net.clone();
         inner.store.save()?;
-        inner.tasks[id].send(Order::Update(Box::new(net))).await.map_err(|_| anyhow!("the network was removed"))
+        let task = inner.tasks.get(id).context("the network is being removed")?.clone();
+        drop(inner);
+        task.send(Order::Update(Box::new(net))).await.map_err(|_| anyhow!("the network was removed"))
     }
 
     async fn set_options(&self, id: &str, options: Options) -> Result<()> {
@@ -299,9 +318,11 @@ impl Manager {
         change(&mut inner.store.data.preferences);
         inner.store.save()?;
         self.shared.board().preferences = inner.store.data.preferences.clone();
+        let tasks: Vec<_> = inner.tasks.values().cloned().collect();
+        drop(inner);
         // Networks that lose a route give it up before another one takes it.
         for losing in [true, false] {
-            for task in inner.tasks.values() {
+            for task in &tasks {
                 let (reply, rx) = oneshot::channel();
                 if task.send(Order::Routes { losing, reply }).await.is_ok() {
                     let _ = rx.await;

@@ -2,33 +2,41 @@
 
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
-use zerohub_core::model::{Overview, Request, State as NetworkState};
+use zerohub_core::model::{NetworkView, Overview, Request, State as NetworkState};
 use zerohub_core::provider::netbird::InstalledProfile;
 
-use crate::helper::{self, Seen};
+use crate::helper::{self, ClientStatus, Seen};
 use crate::settings::Settings;
 use crate::{import, tray, window};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HelperStatus {
-    Ready,
+    /// At login it may start later than the app.
     #[default]
+    Starting,
+    Ready,
+    /// Installed, but it does not answer.
+    Stopped,
     Missing,
     Outdated,
 }
+
+/// How long the helper may take before it counts as stopped.
+const START: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Snapshot {
     platform: &'static str,
     version: &'static str,
     pub helper: HelperStatus,
+    client: ClientStatus,
     pub overview: Overview,
     pub settings: Settings,
     launch_at_login: bool,
@@ -36,13 +44,25 @@ pub struct Snapshot {
     importable: usize,
 }
 
-#[derive(Default)]
 pub struct AppState {
+    started: Instant,
     snapshot: Mutex<Snapshot>,
     /// Networks added in this session that never got past their first login.
     fresh: Mutex<HashSet<String>>,
     pub profiles: Mutex<Vec<InstalledProfile>>,
     pub quitting: std::sync::atomic::AtomicBool,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            snapshot: Mutex::default(),
+            fresh: Mutex::default(),
+            profiles: Mutex::default(),
+            quitting: Default::default(),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -65,12 +85,18 @@ impl AppState {
 
 /// Reads everything again and tells the windows, the tray and the user what changed.
 pub async fn refresh(app: &AppHandle) {
+    let state = app.state::<AppState>();
     let (helper, overview) = match helper::look().await {
         Seen::Ready(overview) => (HelperStatus::Ready, *overview),
-        Seen::Missing => (HelperStatus::Missing, Overview::default()),
         Seen::Outdated => (HelperStatus::Outdated, Overview::default()),
+        Seen::Silent if !helper::is_installed() => (HelperStatus::Missing, Overview::default()),
+        Seen::Silent => {
+            let last = state.snapshot();
+            let starting = last.helper == HelperStatus::Starting && state.started.elapsed() < START;
+            (if starting { HelperStatus::Starting } else { HelperStatus::Stopped }, halted(last.overview))
+        }
     };
-    let state = app.state::<AppState>();
+    let client = helper::client_status();
     let importable = import::missing(&lock(&state.profiles), &overview).count();
     let launch_at_login = app.autolaunch().is_enabled().unwrap_or(false);
     let reduce_transparency = window::reduce_transparency();
@@ -80,6 +106,7 @@ pub async fn refresh(app: &AppHandle) {
             platform: std::env::consts::OS,
             version: env!("CARGO_PKG_VERSION"),
             helper,
+            client,
             overview,
             settings: current.settings,
             launch_at_login,
@@ -102,6 +129,27 @@ pub async fn refresh(app: &AppHandle) {
         for (title, body) in news(&old.overview, &new.overview) {
             let _ = app.notification().builder().title(title).body(body).show();
         }
+    }
+}
+
+/// What is left of the networks when the helper is gone.
+fn halted(last: Overview) -> Overview {
+    let off = |n: NetworkView| NetworkView {
+        id: n.id,
+        provider: n.provider,
+        name: n.name,
+        management_url: n.management_url,
+        hue: n.hue,
+        managed: true,
+        options: n.options,
+        interface: n.interface,
+        wg_port: n.wg_port,
+        ..Default::default()
+    };
+    Overview {
+        networks: last.networks.into_iter().filter(|n| n.managed).map(off).collect(),
+        events: last.events,
+        ..Default::default()
     }
 }
 
@@ -149,6 +197,23 @@ pub fn watch(app: AppHandle) {
 mod tests {
     use super::*;
     use zerohub_core::model::{NetworkView, Overlap};
+
+    #[test]
+    fn a_stopped_helper_leaves_the_list() {
+        let net = NetworkView {
+            id: "a".into(),
+            name: "A".into(),
+            managed: true,
+            wanted: true,
+            state: NetworkState::Connected,
+            address: Some("100.64.0.1/16".parse().unwrap()),
+            ..Default::default()
+        };
+        let installed = NetworkView { id: "system".into(), ..Default::default() };
+        let left = halted(Overview { networks: vec![net, installed], ..Default::default() }).networks;
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].name.as_str(), left[0].state, left[0].wanted, left[0].address), ("A", NetworkState::Off, false, None));
+    }
 
     #[test]
     fn notifies_once() {

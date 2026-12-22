@@ -46,6 +46,8 @@ export interface Network {
   options: Options;
   state: State;
   login_url: string | null;
+  /** Set in the state "error" only. */
+  problem: "unreachable" | "stopped" | "key_rejected" | "other" | null;
   error: string | null;
   address: string | null;
   fqdn: string | null;
@@ -92,7 +94,9 @@ export interface Settings {
 export interface Snapshot {
   platform: "macos" | "windows";
   version: string;
-  helper: "ready" | "missing" | "outdated";
+  helper: "starting" | "ready" | "stopped" | "missing" | "outdated";
+  /** The NetBird build the helper runs. */
+  client: "ready" | "missing" | "outdated";
   overview: Overview;
   settings: Settings;
   launch_at_login: boolean;
@@ -104,6 +108,7 @@ export interface Snapshot {
 /** Changes the web view may ask the helper for. Everything else has a command of its own. */
 export type Change =
   | { cmd: "disconnect"; id: string }
+  | { cmd: "rename"; id: string; name: string }
   | { cmd: "connect_all" }
   | { cmd: "disconnect_all" }
   | { cmd: "set_options"; id: string; options: Options }
@@ -117,3 +122,9 @@ export interface NewNetwork {
   hue: Hue;
   setup_key: string | null;
 }
+
+/** Why a network was not added, by the field of the dialog it belongs to. */
+export type AddError = { field: "server" } | { field: "key" } | { field: "other"; message: string };
+
+/** What came of a step that needs an administrator. */
+export type Outcome = "done" | "denied";

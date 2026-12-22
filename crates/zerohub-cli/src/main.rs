@@ -16,6 +16,7 @@ usage: zerohub list
        zerohub exit none
        zerohub status --json
        zerohub log
+       zerohub rename <name> <new-name>   changes the name in ZeroHub only
        zerohub remove <name>      also takes this computer out of the network";
 
 struct Client(String);
@@ -23,7 +24,7 @@ struct Client(String);
 impl Client {
     async fn call(&self, request: Request) -> Result<Response> {
         match call(&self.0, &request).await? {
-            Response::Error { message } => bail!("{message}"),
+            Response::Error { message, .. } => bail!("{message}"),
             response => Ok(response),
         }
     }
@@ -139,6 +140,10 @@ async fn main() -> Result<()> {
         ["exit", name, route] => {
             let network = client.find(name).await?.id;
             client.call(Request::SetExit { exit: Some(ExitChoice { network, route: route.into() }) }).await?;
+        }
+        ["rename", name, new] => {
+            let id = client.find(name).await?.id;
+            client.call(Request::Rename { id, name: new.into() }).await?;
         }
         ["remove", name] => {
             let id = client.find(name).await?.id;

@@ -48,6 +48,28 @@ export const OverlapIcon = () => (
     <circle cx="12.5" cy="10" r="5.5" />
   </svg>
 );
+export const AlertIcon = () => (
+  <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--danger)" strokeWidth="1.7" strokeLinecap="round" style={{ flex: "none" }}>
+    <circle cx="10" cy="10" r="8" />
+    <path d="M10 6v4.5M10 13.7v.1" />
+  </svg>
+);
+export const PencilIcon = () => (
+  <svg aria-hidden width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9.5 2.5l2 2L5 11l-2.7.7L3 9Z" />
+  </svg>
+);
+export const CheckIcon = () => (
+  <svg role="img" aria-label="Done" width="22" height="22" viewBox="0 0 22 22" fill="none" style={{ flex: "none" }}>
+    <circle cx="11" cy="11" r="10" fill="var(--ink)" />
+    <path d="M6.8 11.3l2.9 2.9 5.5-6" stroke="var(--inktx)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+export const RingIcon = ({ bad }: { bad: boolean }) => (
+  <svg role="img" aria-label="Not done" width="22" height="22" viewBox="0 0 22 22" fill="none" style={{ flex: "none" }}>
+    <circle cx="11" cy="11" r="9.2" stroke={bad ? "var(--danger)" : "var(--tx3)"} strokeWidth="1.6" />
+  </svg>
+);
 export const DeviceIcon = ({ label }: { label: string }) => (
   <svg role="img" aria-label={label} width="52" height="52" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
     <rect fill="currentColor" x="9" y="11" width="30" height="20" rx="3" />

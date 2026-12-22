@@ -8,7 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, PhysicalPosition, Rect, WebviewUrl, WebviewWindowBuilder, WindowEvent, include_image};
 use zerohub_core::model::State as NetworkState;
 
-use crate::state::Snapshot;
+use crate::state::{HelperStatus, Snapshot};
 use crate::window::is_own_page;
 
 const ID: &str = "zerohub";
@@ -21,7 +21,7 @@ enum Look {
     On,
     /// All networks are off.
     Off,
-    /// A login expired or a network failed.
+    /// A login expired, a network failed or the helper stopped.
     Attention,
 }
 
@@ -35,7 +35,7 @@ pub struct Panel {
 
 fn look(snapshot: &Snapshot) -> Look {
     let state = |s| snapshot.overview.networks.iter().any(|n| n.managed && n.state == s);
-    if state(NetworkState::NeedsLogin) || state(NetworkState::Error) {
+    if snapshot.helper == HelperStatus::Stopped || state(NetworkState::NeedsLogin) || state(NetworkState::Error) {
         Look::Attention
     } else if state(NetworkState::Connected) {
         Look::On

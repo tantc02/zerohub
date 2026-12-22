@@ -10,7 +10,7 @@ use tonic::transport::{Channel, Uri};
 use super::super::{Endpoint, LoginOutcome, Session, Snapshot};
 use super::launch::interface_name;
 use crate::dns::wanted_domains;
-use crate::model::{Link, Network, Peer, Route, State};
+use crate::model::{Fault, Link, Network, Peer, Problem, Route, State};
 
 #[allow(clippy::all, dead_code, deprecated)]
 mod pb {
@@ -50,6 +50,19 @@ async fn limit<T>(
         Ok(Ok(r)) => Ok(r.into_inner()),
         Ok(Err(status)) => Err(anyhow::anyhow!("{what}: {}", status.message())),
         Err(_) => Err(anyhow::anyhow!("{what}: no answer within {} s", max.as_secs())),
+    }
+}
+
+/// Tells the failures of a login apart by their text, the daemon has no codes for them.
+fn login_error(error: anyhow::Error, with_key: bool) -> anyhow::Error {
+    let text = format!("{error:#}");
+    let has = |parts: &[&str]| parts.iter().any(|p| text.contains(p));
+    if with_key && has(&["setup key", "setup-key"]) {
+        Fault::new(Problem::KeyRejected, text).into()
+    } else if has(&["deadline exceeded", "no answer within", "dial context", "connection refused", "no such host"]) {
+        Fault::new(Problem::Unreachable, text).into()
+    } else {
+        error
     }
 }
 
@@ -121,7 +134,9 @@ impl Session for Client {
             rosenpass_permissive: Some(o.quantum_resistant),
             ..Default::default()
         };
-        let r = limit("login", LOGIN_TIMEOUT, self.rpc().login(req)).await?;
+        let r = limit("login", LOGIN_TIMEOUT, self.rpc().login(req))
+            .await
+            .map_err(|e| login_error(e, setup_key.is_some()))?;
         if !r.needs_sso_login {
             return Ok(LoginOutcome::Ready);
         }
@@ -147,7 +162,7 @@ impl Session for Client {
     }
 
     async fn deregister(&self) -> Result<()> {
-        limit("deregister", LOGIN_TIMEOUT, self.rpc().logout(pb::LogoutRequest::default())).await?;
+        limit("deregister", RPC_TIMEOUT, self.rpc().logout(pb::LogoutRequest::default())).await?;
         Ok(())
     }
 
@@ -239,6 +254,15 @@ mod tests {
         let r = route(n, &[router]);
         assert!(r.is_exit());
         assert_eq!(r.via.as_deref(), Some("gw"));
+    }
+
+    #[test]
+    fn login_failures() {
+        let problem = |text: &str, key| Fault::problem_of(&login_error(anyhow::anyhow!("login: {text}"), key));
+        assert_eq!(problem("couldn't add peer: setup key is invalid", true), Problem::KeyRejected);
+        assert_eq!(problem("create connection: dial context: context deadline exceeded", true), Problem::Unreachable);
+        assert_eq!(problem("no answer within 45 s", false), Problem::Unreachable);
+        assert_eq!(problem("peer is blocked", false), Problem::Other);
     }
 
     #[test]

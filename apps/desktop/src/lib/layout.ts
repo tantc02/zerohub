@@ -61,6 +61,15 @@ export interface Scroll {
   full: number;
 }
 
+/** The height of the picture of the device. */
+export const DEVICE_HEIGHT = 148;
+
+/**
+ * The least height of the list. Without it the device would stick out below a single row, make the
+ * list scroll, move because of that, no longer stick out, and so on. Leaves room for its shadow.
+ */
+export const minListHeight = (l: Pick<Layout, "beams">) => (l.beams ? DEVICE_HEIGHT + 40 : 0);
+
 /** Where the device sits, so that it stays in view while a long list scrolls. */
 export function beamCenter(count: number, rowHeight: number, scroll: Scroll): number {
   const height = rowHeight * count;

@@ -20,6 +20,10 @@
     "allow-cancel-login",
     "allow-remove-network",
     "allow-copy-address",
+    "allow-copy-details",
+    "allow-install-helper",
+    "allow-install-netbird",
+    "allow-restart-helper",
     "allow-open-console",
     "allow-set-settings",
     "allow-set-launch-at-login"

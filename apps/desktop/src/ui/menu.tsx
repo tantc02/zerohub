@@ -5,14 +5,14 @@ import type { Network } from "../lib/types";
 import { useApp } from "./app";
 
 export function NetworkMenu({ network: n, children }: { network: Network; children: ReactElement }) {
-  const { api, run, signIn } = useApp();
+  const { api, run, signIn, rename, remove, halted } = useApp();
   const live = n.wanted || n.state === "needs_login";
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className="menu sheet" collisionPadding={8}>
-          <ContextMenu.Item className="item" onSelect={() => (live ? run(api.change({ cmd: "disconnect", id: n.id })) : signIn(n.id))}>
+          <ContextMenu.Item className="item" disabled={halted} onSelect={() => (live ? run(api.change({ cmd: "disconnect", id: n.id })) : signIn(n.id))}>
             {live ? "Disconnect" : "Connect"}
           </ContextMenu.Item>
           <ContextMenu.Item className="item" disabled={!n.address} onSelect={() => run(api.copyAddress(n.id))}>
@@ -20,10 +20,9 @@ export function NetworkMenu({ network: n, children }: { network: Network; childr
             {n.address && <span>{ip(n.address)}</span>}
           </ContextMenu.Item>
           <ContextMenu.Item className="item" onSelect={() => run(api.openConsole(n.id))}>Open admin console</ContextMenu.Item>
-          {/* Its screen is not designed yet, see docs/design-gaps.md. */}
-          <ContextMenu.Item className="item" disabled>Rename</ContextMenu.Item>
+          <ContextMenu.Item className="item" disabled={halted} onSelect={() => rename(n.id)}>Rename</ContextMenu.Item>
           <ContextMenu.Separator className="rule" />
-          <ContextMenu.Item className="item danger" onSelect={() => run(api.removeNetwork(n.id))}>Remove network</ContextMenu.Item>
+          <ContextMenu.Item className="item danger" disabled={halted} onSelect={() => remove(n.id)}>Remove network</ContextMenu.Item>
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

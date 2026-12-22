@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { connection, host, rate } from "./format";
 import { firstFreeHue, offeredHues } from "./hues";
-import { beamCenter, beamPath, layout } from "./layout";
+import { beamCenter, beamPath, DEVICE_HEIGHT, HEAD_HEIGHT, layout, minListHeight } from "./layout";
 
 describe("layout", () => {
   it("follows the breakpoints", () => {
@@ -22,6 +22,16 @@ describe("layout", () => {
   });
 
   it("keeps the device in view while scrolling", () => {
+    // The device never makes the list longer, or its place and the scroll range would chase each other.
+    for (const count of [1, 2, 3, 5, 15]) {
+      for (const height of [420, 600, 760]) {
+        const l = layout("macos", 1160, height, count, "comfortable");
+        const full = Math.max(HEAD_HEIGHT + count * l.rowHeight, minListHeight(l));
+        const view = Math.min(full, height - 174);
+        const bottom = HEAD_HEIGHT + beamCenter(count, l.rowHeight, { top: full - view, view, full }) + DEVICE_HEIGHT / 2;
+        expect(bottom).toBeLessThanOrEqual(full);
+      }
+    }
     expect(beamCenter(5, 86, { top: 0, view: 460, full: 460 })).toBe(215);
     expect(beamCenter(15, 36, { top: 100, view: 330, full: 570 })).toBe(250);
     expect(beamCenter(15, 36, { top: 540, view: 330, full: 570 })).toBe(462);

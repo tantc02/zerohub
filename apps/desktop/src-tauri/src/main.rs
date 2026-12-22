@@ -6,6 +6,7 @@
 mod commands;
 mod helper;
 mod import;
+mod probe;
 mod settings;
 mod state;
 mod tray;
@@ -28,7 +29,6 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| window::show_main(app)))
         .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN]).build())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
@@ -41,6 +41,10 @@ fn main() {
             commands::cancel_login,
             commands::remove_network,
             commands::copy_address,
+            commands::copy_details,
+            commands::install_helper,
+            commands::install_netbird,
+            commands::restart_helper,
             commands::open_console,
             commands::set_settings,
             commands::set_launch_at_login,
@@ -57,7 +61,6 @@ fn main() {
             window::create_main(handle)?;
             tray::update(handle, &handle.state::<AppState>().snapshot());
             state::watch(handle.clone());
-            tauri::async_runtime::spawn(commands::offer_update(handle.clone()));
             Ok(())
         })
         .on_window_event(|window, event| {

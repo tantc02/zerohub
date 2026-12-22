@@ -26,8 +26,8 @@ web view ── Tauri ──  LaunchDaemon (root)          ── gRPC over a so
 ```
 
 - **Web view.** Draws a snapshot and sends requests by id. No plugin is reachable from it.
-- **App.** Runs as the user. Polls the helper, updates the tray icon and notifications, asks
-  before destructive steps, opens login pages, and installs the helper.
+- **App.** Runs as the user. Polls the helper, updates the tray icon and notifications, asks a
+  server whether it is one before adding it, opens login pages, and installs or restarts the helper.
 - **Helper.** Supervises the daemons and is the only place that stores networks. Answers one JSON
   line per connection, see `Request` in `crates/zerohub-core/src/model.rs`.
 
@@ -44,7 +44,21 @@ web view ── Tauri ──  LaunchDaemon (root)          ── gRPC over a so
 | `helper/board.rs` | What the interface sees, and recent events |
 | `helper/platform` | Service, permissions and DNS of each system |
 | `desktop/src-tauri/state.rs` | The snapshot and its loop |
+| `desktop/src-tauri/helper.rs` | Talks to the helper, and the steps that need an administrator |
+| `desktop/src-tauri/probe.rs` | Checks the address of a new network |
 | `desktop/src-tauri/window.rs`, `tray.rs` | Windows, native materials, tray |
+
+## Errors
+
+| Problem | Who notices | What happens |
+|---|---|---|
+| The server does not answer | NetBird, after up to 30 s | Tried again every 30 s, the error stays visible |
+| The client ended | `helper/task.rs` | Started again once; the second time within a minute it waits for the user |
+| The setup key is rejected | The login | The dialog stays open, the new network is removed again |
+| The helper does not answer | `desktop/src-tauri/state.rs` | After 15 s at login, else at once: a banner, every switch off |
+| Helper or NetBird missing or outdated | The app, on every start | The setup screen |
+
+A login can take half a minute, so it gives way to a newer order such as Disconnect.
 
 ## Routes
 
@@ -68,5 +82,6 @@ are not applied.
 ## Adding a provider
 
 Add a variant to `Provider`, implement `Engine` and `Session`, and return it from
-`provider::engine`. Then add it to the Add network dialog. See [providers.md](providers.md) for
+`provider::engine`. Then add it to `PROVIDERS` in the Add network
+dialog, which shows a choice from the second one on, and to `probe.rs`. See [providers.md](providers.md) for
 what is known about the next ones.

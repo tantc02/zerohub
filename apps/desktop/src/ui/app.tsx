@@ -7,8 +7,12 @@ interface App {
   snap: Snapshot;
   /** Runs a command and keeps a failure from getting lost. */
   run: (work: Promise<unknown>) => void;
-  /** Opens the login of a network and waits for it. */
+  /** The helper does not run: nothing that needs it can be used. */
+  halted: boolean;
+  /** Connects, and opens the login if the network asks for one. */
   signIn: (id: string) => void;
+  rename: (id: string) => void;
+  remove: (id: string) => void;
 }
 
 const Context = createContext<App | null>(null);

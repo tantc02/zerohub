@@ -1,8 +1,9 @@
 import { Tabs } from "radix-ui";
-import { connection, destination, ip, isExit, online, rate } from "../lib/format";
+import { connection, destination, host, ip, isExit, online, rate } from "../lib/format";
 import type { Network as Net, Options } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Dot, hueStyle, SettingRow, Switch, Tip } from "../ui/controls";
+import { AlertIcon } from "../ui/icons";
 
 const OPTIONS: [keyof Options, string, string][] = [
   ["auto_connect", "Connect when ZeroHub opens", "Starts this network along with the app"],
@@ -55,8 +56,29 @@ function Peers({ network: n, wide }: { network: Net; wide: boolean }) {
   );
 }
 
+function ProblemCard({ network: n }: { network: Net }) {
+  const { api, run, signIn } = useApp();
+  const [title, body, action] =
+    n.problem === "stopped" ? ["The service for this network has stopped", "Your other networks are still running. Restart it to reconnect.", "Restart service"]
+    : n.problem === "unreachable" ? [`Can’t reach ${host(n.management_url)}`, "The server didn’t answer. Check that you’re online and that the server is running. ZeroHub tries again every 30 seconds.", "Try again now"]
+    : [`Can’t connect to ${host(n.management_url)}`, n.error, "Try again now"];
+  return (
+    <div role="alert" className="card notice" style={{ alignItems: "flex-start", padding: "15px 16px" }}>
+      <AlertIcon />
+      <div className="grow">
+        <div style={{ fontWeight: 600 }}>{title}</div>
+        <div className="dim pretty selectable">{body}</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          <Button kind="primary" onClick={() => signIn(n.id)}>{action}</Button>
+          <Button onClick={() => run(api.copyDetails(n.id))}>Copy details</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean }) {
-  const { api, run } = useApp();
+  const { api, run, remove, halted } = useApp();
   const on = n.state === "connected";
   const routes = n.routes.filter((r) => !isExit(r));
   return (
@@ -68,6 +90,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
         <Fact name="WireGuard port" value={n.wg_port?.toString() ?? "–"} />
         <Fact name="Traffic" value={on ? `↓ ${rate(n.rx_rate)} ↑ ${rate(n.tx_rate)}` : "–"} />
       </div>
+      {n.state === "error" && <ProblemCard network={n} />}
       <Tabs.Root defaultValue="peers" className="tab">
         <Tabs.List className="tabs" aria-label="Network">
           <Tabs.Trigger value="peers">Peers</Tabs.Trigger>
@@ -81,7 +104,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
               {routes.map((r) => (
                 <SettingRow key={r.id} name={r.id} note={`${destination(r)}${r.via ? `, through ${r.via}` : ""}`}>
                   <Switch
-                    on={r.enabled} hue={n.hue} label={r.id}
+                    disabled={halted} on={r.enabled} hue={n.hue} label={r.id}
                     onChange={(enabled) => run(api.change({ cmd: "set_route", id: n.id, route: r.id, enabled }))}
                   />
                 </SettingRow>
@@ -94,7 +117,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
             {OPTIONS.map(([key, name, note]) => (
               <SettingRow key={key} name={name} note={note}>
                 <Switch
-                  on={n.options[key]} hue={n.hue} label={name}
+                  disabled={halted} on={n.options[key]} hue={n.hue} label={name}
                   onChange={(value) => run(api.change({ cmd: "set_options", id: n.id, options: { ...n.options, [key]: value } }))}
                 />
               </SettingRow>
@@ -102,7 +125,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
           </div>
           <div className="row" style={{ justifyContent: "space-between", gap: 16 }}>
             <span className="dim">Removing a network deletes its keys and settings from this device.</span>
-            <Button kind="danger" onClick={() => run(api.removeNetwork(n.id))}>Remove network</Button>
+            <Button kind="danger" disabled={halted} onClick={() => remove(n.id)}>Remove network</Button>
           </div>
         </Tabs.Content>
       </Tabs.Root>

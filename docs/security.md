@@ -17,7 +17,9 @@ ZeroHub starts programs as administrator and holds the keys of private networks.
 | Keys | In a directory only administrators can open, files `0600`. Setup keys are passed on and not stored |
 | Programs that run as administrator | The helper and the NetBird client that comes with it, copied to a directory only administrators can change. An installed client is never run |
 | Daemons | Their sockets are inside the closed directory |
-| Web view | Strict CSP, own files only, no navigation. An allowlist of commands per window and no plugins. It cannot name an address to open or skip a confirmation |
+| Web view | Strict CSP, own files only, no navigation. An allowlist of commands per window and no plugins. It cannot name an address to open, or a program or argument for the administrator prompt |
+| Administrator prompt | Three fixed steps: install, install NetBird, restart. Arguments are quoted by the system. Restarting runs the installed copy, which only administrators can change |
+| Unknown servers | Before a network is added, the app asks the address for its NetBird key: as the user, with certificate checks, 10 seconds and 16 KiB at most. The helper itself opens no connection to the network |
 | Links | `https` only (`http` for this computer), without credentials, from the helper |
 | Network | Management servers need `https`, except on this computer |
 
@@ -35,6 +37,7 @@ Found and fixed:
 | Without an included client, the helper ran the one in `/Applications` as root. Administrator accounts can replace that app without a password, so any program of theirs could have become root | Only the included copy in `/Library/PrivilegedHelperTools` runs |
 | NetBird uses exit nodes as soon as they are offered, so connecting to a network could have rerouted all traffic | Every connection starts with all routes off |
 | Relative jumps around a plugin call in the Windows installer could have skipped the wrong instructions | Structured conditions |
+| The helper tested servers itself, so as administrator, before starting a login | Only NetBird contacts them. A login gives way to newer orders instead |
 | GitHub Actions were referenced by movable tags | Pinned to commits |
 
 `Cargo.lock` was checked against OSV and `pnpm-lock.yaml` with `pnpm audit`: no known
@@ -44,6 +47,8 @@ checks.
 
 ## Known limits
 
+- **The confirmation before a removal is part of the web view.** Code that runs in it could remove
+  networks, as it could already disconnect them. The CSP allows only the app's own files.
 - **Releases are not signed.** A program running as you could change the app before you install
   the helper and so gain administrator rights with your password. Signed builds and a macOS
   package will close this. Until then, build from source or compare checksums.

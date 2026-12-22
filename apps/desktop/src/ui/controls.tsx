@@ -2,10 +2,11 @@ import { RadioGroup, Switch as RadixSwitch, ToggleGroup, Tooltip } from "radix-u
 import type { ButtonHTMLAttributes, CSSProperties, ReactElement, ReactNode } from "react";
 import { HUES } from "../lib/hues";
 import type { Hue, Network, State } from "../lib/types";
+import { useApp } from "./app";
 
 export const hueStyle = (hue: Hue) => ({ "--hue": HUES[hue] }) as CSSProperties;
 
-type Kind = "primary" | "plain" | "danger";
+type Kind = "primary" | "plain" | "danger" | "destructive";
 
 export function Button({ kind, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: Kind }) {
   return <button type="button" className={`btn ${kind ?? ""} ${className}`} {...rest} />;
@@ -95,13 +96,15 @@ export function Tip({ text, side = "right", children }: { text?: string; side?: 
   );
 }
 
-/** The switch of a network, or "Sign in" when that is what it needs. */
+/** The switch of a network, or a button for what it needs. */
 export function NetworkControl(props: { network: Network; onConnect: () => void; onDisconnect: () => void }) {
   const { network: n } = props;
+  const { halted } = useApp();
   if (n.state === "needs_login") return <Button onClick={props.onConnect}>Sign in</Button>;
+  if (n.state === "error") return <Button onClick={props.onConnect}>{n.problem === "stopped" ? "Restart" : "Retry"}</Button>;
   return (
     <Switch
-      on={n.wanted} hue={n.hue} label={`Connect ${n.name}`}
+      disabled={halted} on={n.wanted} hue={n.hue} label={`Connect ${n.name}`}
       onChange={(on) => (on ? props.onConnect() : props.onDisconnect())}
     />
   );

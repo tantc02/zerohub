@@ -31,7 +31,7 @@ function ExitNode() {
   );
 }
 
-const line = (n: Network) => (n.state === "connected" ? `↓ ${rate(n.rx_rate)}   ↑ ${rate(n.tx_rate)}` : status(n.state));
+const line = (n: Network) => (n.state === "connected" ? `↓ ${rate(n.rx_rate)}   ↑ ${rate(n.tx_rate)}` : status(n));
 
 export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
   const networks = snap.overview.networks.filter((n) => n.managed);
@@ -40,6 +40,9 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
   const anyOn = networks.some((n) => n.wanted);
   const run = (work: Promise<unknown>) => void work.catch((e: unknown) => console.error(e));
   const signIn = (id: string) => run(api.connect(id));
+  const halted = snap.helper === "stopped";
+  // The panel has no menu, so nothing here asks for these.
+  const none = () => {};
 
   useEffect(() => {
     const el = body.current;
@@ -62,7 +65,7 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
   }, [api, mac]);
 
   return (
-    <AppProvider value={{ api, snap, run, signIn }}>
+    <AppProvider value={{ api, snap, run, signIn, halted, rename: none, remove: none }}>
       <div className="tray" ref={body}>
         <div className="tint" />
         <div className="tray-body">
@@ -70,7 +73,7 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
             <span style={{ fontWeight: 600, fontSize: 14 }}>
               {networks.filter((n) => n.state === "connected").length} of {networks.length} connected
             </span>
-            <Button disabled={networks.length === 0} onClick={() => run(api.change({ cmd: anyOn ? "disconnect_all" : "connect_all" }))}>
+            <Button disabled={networks.length === 0 || halted} onClick={() => run(api.change({ cmd: anyOn ? "disconnect_all" : "connect_all" }))}>
               {anyOn ? "Disconnect all" : "Connect all"}
             </Button>
           </div>
@@ -80,7 +83,7 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
                 <Dot hue={n.hue} state={n.state} />
                 <div className="grow">
                   <div className="strong clip">{n.name}</div>
-                  <div className="small dim num" style={{ whiteSpace: "pre" }}>{line(n)}</div>
+                  <div className={`small num ${n.state === "error" ? "bad" : "dim"}`} style={{ whiteSpace: "pre" }}>{line(n)}</div>
                 </div>
                 <NetworkControl network={n} onConnect={() => signIn(n.id)} onDisconnect={() => run(api.change({ cmd: "disconnect", id: n.id }))} />
               </div>

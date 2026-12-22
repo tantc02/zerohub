@@ -150,6 +150,44 @@ pub enum State {
     Error,
 }
 
+/// Why a network is in [`State::Error`], as far as it changes what the user can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Problem {
+    /// The management server did not answer. Tried again on its own.
+    Unreachable,
+    /// The client process ended or does not start. Waits for the user.
+    Stopped,
+    /// The server does not accept the setup key.
+    KeyRejected,
+    Other,
+}
+
+/// An error with a known [`Problem`]. Travels inside of `anyhow::Error`.
+#[derive(Debug)]
+pub struct Fault {
+    pub problem: Problem,
+    pub message: String,
+}
+
+impl Fault {
+    pub fn new(problem: Problem, message: impl Into<String>) -> Self {
+        Self { problem, message: message.into() }
+    }
+
+    pub fn problem_of(error: &anyhow::Error) -> Problem {
+        error.downcast_ref::<Self>().map_or(Problem::Other, |fault| fault.problem)
+    }
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Fault {}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Link {
@@ -214,6 +252,8 @@ pub struct NetworkView {
     pub options: Options,
     pub state: State,
     pub login_url: Option<String>,
+    /// Set in [`State::Error`] only.
+    pub problem: Option<Problem>,
     pub error: Option<String>,
     pub address: Option<IpNet>,
     pub fqdn: Option<String>,
@@ -282,6 +322,11 @@ pub enum Request {
     Remove {
         id: String,
     },
+    /// Changes the name in ZeroHub only.
+    Rename {
+        id: String,
+        name: String,
+    },
     Connect {
         id: String,
         #[serde(default)]
@@ -320,7 +365,7 @@ pub enum Response {
     Overview { overview: Box<Overview> },
     Network { network: Box<NetworkView> },
     Done,
-    Error { message: String },
+    Error { problem: Problem, message: String },
 }
 
 pub fn validate_name(name: &str) -> Result<()> {

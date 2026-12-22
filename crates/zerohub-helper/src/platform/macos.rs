@@ -94,13 +94,35 @@ fn launchctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn copy_client() -> Result<()> {
+    std::fs::create_dir_all("/Library/PrivilegedHelperTools")?;
+    install_program(&std::env::current_exe()?.with_file_name("netbird"), BUNDLED)?;
+    client_binary().map(drop)
+}
+
+/// Puts the NetBird build in place without touching the rest.
+pub fn install_client() -> Result<()> {
+    ensure!(is_root(), "this needs administrator rights, run it with sudo");
+    copy_client()?;
+    // Without a helper there is nothing to restart yet.
+    if Path::new(PLIST).exists() { restart() } else { Ok(()) }
+}
+
+pub fn restart() -> Result<()> {
+    ensure!(is_root(), "this needs administrator rights, run it with sudo");
+    if launchctl(&["kickstart", "-k", &format!("system/{LABEL}")]).is_ok() {
+        return Ok(());
+    }
+    // Not loaded, for example after someone booted it out.
+    launchctl(&["enable", &format!("system/{LABEL}")])?;
+    launchctl(&["bootstrap", "system", PLIST])
+}
+
 pub fn install(owner: &str) -> Result<()> {
     let owner: u32 = owner.parse().context("--owner must be a user id")?;
     prepare()?;
-    std::fs::create_dir_all("/Library/PrivilegedHelperTools")?;
+    copy_client()?;
     let exe = std::env::current_exe()?;
-    install_program(&exe.with_file_name("netbird"), BUNDLED)?;
-    client_binary()?;
     let _ = launchctl(&["bootout", &format!("system/{LABEL}")]);
     install_program(&exe, BINARY)?;
     let plist = format!(

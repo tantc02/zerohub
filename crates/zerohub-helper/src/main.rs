@@ -18,6 +18,8 @@ use manager::{Config, Manager};
 
 const USAGE: &str = "\
 usage: zerohub-helper install --owner <uid or SID>   install and start the service (administrator)
+       zerohub-helper install-client                 put only the NetBird client in place (administrator)
+       zerohub-helper restart                        restart the service (administrator)
        zerohub-helper uninstall                      stop and remove the service, keep the networks
        zerohub-helper run --owner <uid or SID>       run in the foreground (administrator)
        zerohub-helper dev --dir <dir> --netbird <path>   run without privileges or network interfaces";
@@ -31,6 +33,8 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("install") => platform::install(&flag(&args, "--owner")?),
+        Some("install-client") => platform::install_client(),
+        Some("restart") => platform::restart(),
         Some("uninstall") => platform::uninstall(),
         Some("run") => {
             let owner = flag(&args, "--owner")?;

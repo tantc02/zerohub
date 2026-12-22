@@ -108,7 +108,7 @@ export function Routes({ picture }: { picture: boolean }) {
             <h2 style={{ marginBottom: 8, fontSize: 13, fontWeight: 600 }}>DNS</h2>
             <div className="card">
               {live.flatMap((n) => n.dns.map((d) => (
-                <div key={`${n.id} ${d.domain}`} className="choice" title={status(n.state)}>
+                <div key={`${n.id} ${d.domain}`} className="choice" title={status(n)}>
                   <Dot tiny hue={n.hue} state />
                   <span className="grow clip">{d.domain}</span>
                   <span className="small faint">{d.server}</span>

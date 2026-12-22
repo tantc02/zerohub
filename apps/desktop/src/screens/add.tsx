@@ -1,11 +1,19 @@
 import { Dialog, Select } from "radix-ui";
-import { useState, type FormEvent } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { host } from "../lib/format";
 import { firstFreeHue, HUES, offeredHues } from "../lib/hues";
-import type { Network } from "../lib/types";
+import type { AddError, Network } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Segments } from "../ui/controls";
 import { ChevronsIcon } from "../ui/icons";
+
+/** Providers that work. With more than one, the dialog lets the user choose. */
+const PROVIDERS = [{ id: "netbird", name: "NetBird" }];
+
+const MESSAGES = {
+  server: "No NetBird server answered at this address. Check the spelling, or ask your admin.",
+  key: "This key has expired or was already used. Ask your admin for a new one.",
+};
 
 /** The same rule as `validate_management_url` in the core, which has the last word. */
 export function urlProblem(raw: string): string | undefined {
@@ -26,53 +34,68 @@ export function AddNetwork({ networks, close, onAdded }: { networks: Network[]; 
   const [method, setMethod] = useState<"sso" | "key">("sso");
   const [key, setKey] = useState("");
   const [hue, setHue] = useState(() => firstFreeHue(networks));
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<{ field: "url" | "key"; text: string; submitted?: boolean }>();
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (problem?.submitted) form.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
+  }, [problem]);
   const [busy, setBusy] = useState(false);
   const { next } = snap.overview;
-  const badUrl = problem !== undefined && (method === "sso" || urlProblem(url) !== undefined);
+  const badUrl = problem?.field === "url";
+  const badKey = problem?.field === "key";
+  const checkUrl = () => {
+    const text = urlProblem(url);
+    setProblem(text ? { field: "url", text } : undefined);
+    return !text;
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const wrong = urlProblem(url);
-    setProblem(wrong);
-    if (wrong) return;
+    if (!checkUrl()) return;
     setBusy(true);
     try {
       const added = await api.addNetwork({ name, management_url: url, hue, setup_key: method === "key" ? key.trim() : null });
       onAdded(added.id, added.browser);
     } catch (error) {
-      setProblem(String(error));
+      const e = error as AddError;
+      setProblem(
+        e.field === "key" ? { field: "key", text: MESSAGES.key, submitted: true }
+        : { field: "url", text: e.field === "server" ? MESSAGES.server : e.message, submitted: true },
+      );
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <form onSubmit={submit}>
+    <form ref={form} onSubmit={submit}>
       <Dialog.Title asChild><h2 style={{ marginBottom: 18 }}>Add network</h2></Dialog.Title>
       <div style={{ display: "flex", flexDirection: "column", gap: 15 }}>
-        <div className="field">
-          <span id="provider">Provider</span>
-          <Select.Root value="netbird">
-            <Select.Trigger className="input" aria-labelledby="provider"><Select.Value /><ChevronsIcon /></Select.Trigger>
-            <Select.Portal>
-              <Select.Content className="menu quiet sheet" position="popper" sideOffset={4} style={{ width: "var(--radix-select-trigger-width)" }}>
-                <Select.Viewport>
-                  <Select.Item className="item" value="netbird"><Select.ItemText>NetBird</Select.ItemText><Select.ItemIndicator>✓</Select.ItemIndicator></Select.Item>
-                </Select.Viewport>
-              </Select.Content>
-            </Select.Portal>
-          </Select.Root>
-          <span className="note">NetBird is the first provider ZeroHub supports.</span>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <span id="provider" className="strong">Provider</span>
+          {PROVIDERS.length === 1 ? <span>{PROVIDERS[0]!.name}</span> : (
+            <Select.Root defaultValue={PROVIDERS[0]!.id}>
+              <Select.Trigger className="input" style={{ width: 200 }} aria-labelledby="provider"><Select.Value /><ChevronsIcon /></Select.Trigger>
+              <Select.Portal>
+                <Select.Content className="menu quiet sheet" position="popper" sideOffset={4} style={{ width: "var(--radix-select-trigger-width)" }}>
+                  <Select.Viewport>
+                    {PROVIDERS.map((p) => (
+                      <Select.Item key={p.id} className="item" value={p.id}><Select.ItemText>{p.name}</Select.ItemText><Select.ItemIndicator>✓</Select.ItemIndicator></Select.Item>
+                    ))}
+                  </Select.Viewport>
+                </Select.Content>
+              </Select.Portal>
+            </Select.Root>
+          )}
         </div>
         <label className="field">Name<input className="input" required maxLength={64} autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="field">
           Management URL
           <input
             className="input" required spellCheck={false} autoCapitalize="off" autoCorrect="off" value={url}
-            aria-invalid={badUrl || undefined} onChange={(e) => { setUrl(e.target.value); setProblem(undefined); }}
+            aria-invalid={badUrl || undefined} onBlur={() => url && !problem && checkUrl()} onChange={(e) => { setUrl(e.target.value); setProblem(undefined); }}
           />
-          {badUrl ? <span className="note bad" role="alert">{problem}</span> : <span className="note">For NetBird Cloud, use https://api.netbird.io</span>}
+          {badUrl ? <span className="note bad" role="alert">{problem.text}</span> : <span className="note">For NetBird Cloud, use https://api.netbird.io</span>}
         </label>
         <div className="field">
           <span>Sign in with</span>
@@ -87,9 +110,9 @@ export function AddNetwork({ networks, close, onAdded }: { networks: Network[]; 
             Setup key
             <input
               className="input" type="password" autoComplete="off" required placeholder="Paste the key from your admin" value={key}
-              aria-invalid={(problem !== undefined && !badUrl) || undefined} onChange={(e) => { setKey(e.target.value); setProblem(undefined); }}
+              aria-invalid={badKey || undefined} onChange={(e) => { setKey(e.target.value); setProblem(undefined); }}
             />
-            {problem && !badUrl && <span className="note bad" role="alert">{problem}</span>}
+            {badKey && <span className="note bad" role="alert">{problem.text}</span>}
           </label>
         )}
         <div className="row" style={{ gap: 10 }} role="group" aria-label="Color">

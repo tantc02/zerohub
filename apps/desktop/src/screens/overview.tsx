@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { host, ip, peerCount, rate } from "../lib/format";
+import { ip, peerCount, rate, subline } from "../lib/format";
 import { HUES } from "../lib/hues";
-import { BEAMS_WIDTH, beamCenter, beamPath, HEAD_HEIGHT, type Layout, type Scroll } from "../lib/layout";
+import { BEAMS_WIDTH, beamCenter, beamPath, DEVICE_HEIGHT, HEAD_HEIGHT, type Layout, minListHeight, type Scroll } from "../lib/layout";
 import type { Network } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Dot, NetworkControl } from "../ui/controls";
@@ -10,7 +10,7 @@ import { NetworkMenu } from "../ui/menu";
 
 function Beam({ network: n, path, dense }: { network: Network; path: string; dense: boolean }) {
   const on = n.state === "connected";
-  const off = n.state === "off" || n.state === "error";
+  const off = n.state === "off";
   return (
     <>
       <path
@@ -56,7 +56,7 @@ export function Overview({ layout: l, networks, open, review }: {
   return (
     <>
       <div ref={list} className={`nets ${over ? "over" : ""} ${more ? "fade" : ""}`} onScroll={measure}>
-        <div style={{ position: "relative", display: "flex" }}>
+        <div style={{ position: "relative", display: "flex", alignItems: "flex-start", minHeight: minListHeight(l) }}>
           {l.beams && (
             <div className="beams">
               <svg aria-hidden width={BEAMS_WIDTH} height={l.rowHeight * networks.length} fill="none" strokeLinecap="round">
@@ -64,7 +64,7 @@ export function Overview({ layout: l, networks, open, review }: {
                   <Beam key={n.id} network={n} dense={l.dense} path={beamPath(i, networks.length, l.rowHeight, l.dense, center)} />
                 ))}
               </svg>
-              <div className={`prism lens ${refract ? "refract" : ""}`} style={{ top: HEAD_HEIGHT + center - 74 }}>
+              <div className={`prism lens ${refract ? "refract" : ""}`} style={{ top: HEAD_HEIGHT + center - DEVICE_HEIGHT / 2, height: DEVICE_HEIGHT }}>
                 <DeviceIcon label={snap.platform === "macos" ? "This Mac" : "This PC"} />
               </div>
             </div>
@@ -91,7 +91,7 @@ export function Overview({ layout: l, networks, open, review }: {
                             {!l.beams && <Dot hue={n.hue} state={n.state} />}
                             <span className="clip">{n.name}</span>
                           </span>
-                          {two && <span className="small dim clip" style={{ display: "block", fontWeight: 400 }}>{host(n.management_url)}</span>}
+                          {two && <span className={`small clip ${n.state === "error" ? "bad" : "dim"}`} style={{ display: "block", fontWeight: 400 }}>{subline(n)}</span>}
                         </button>
                       </th>
                       {l.showAddress && (

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use zerohub_core::arbiter::Arbiter;
-use zerohub_core::model::{Event, Link, NetworkView, Preferences, Route, State};
+use zerohub_core::model::{Event, Link, NetworkView, Preferences, Problem, Route, State};
 
 /// Events kept in memory. They name peers and routes, so they are never written to disk.
 const EVENTS: usize = 500;
@@ -46,7 +46,11 @@ fn changes(old: &NetworkView, new: &NetworkView) -> Vec<String> {
             State::Off => out.push("Turned off".into()),
             State::Connecting if old.state == State::Connected => out.push("Reconnecting".into()),
             State::Connecting => {}
-            State::Error => out.push(new.error.clone().unwrap_or_else(|| "Connection failed".into())),
+            State::Error => out.push(match (new.problem, &new.error) {
+                (Some(Problem::Unreachable), _) => "Server didn’t answer".into(),
+                (Some(Problem::Stopped), _) => "Service stopped".into(),
+                (_, error) => error.clone().unwrap_or_else(|| "Connection failed".into()),
+            }),
         }
     }
     for warning in new.warnings.iter().filter(|w| !old.warnings.contains(w)) {

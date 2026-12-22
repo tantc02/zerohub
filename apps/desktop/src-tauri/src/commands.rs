@@ -1,20 +1,19 @@
-//! Everything the web views can ask for. Destructive steps are confirmed here with a dialog of
-//! the system, and addresses to open come from the helper, never from the web view.
+//! Everything the web views can ask for. Addresses to open come from the helper, never from the web view.
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use zerohub_core::model::{
-    ExitChoice, Hue, NetworkView, Options, Provider, Request, Response, State as NetworkState, validate_login_url,
+    ExitChoice, Fault, Hue, NetworkView, Options, Problem, Provider, Request, Response, State as NetworkState,
+    validate_login_url, validate_management_url,
 };
 
-use crate::helper;
+use crate::helper::{self, Denied};
 use crate::settings::{self, Settings};
 use crate::state::{AppState, HelperStatus, Snapshot, refresh};
-use crate::{import, tray, window};
+use crate::{import, probe, tray, window};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -27,6 +26,7 @@ fn text(e: anyhow::Error) -> String {
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     Disconnect { id: String },
+    Rename { id: String, name: String },
     ConnectAll,
     DisconnectAll,
     SetOptions { id: String, options: Options },
@@ -39,6 +39,7 @@ impl Change {
     fn request(self) -> Result<Request> {
         Ok(match self {
             Self::Disconnect { id } => Request::Disconnect { id },
+            Self::Rename { id, name } => Request::Rename { id, name },
             Self::ConnectAll => Request::ConnectAll { auto_only: false },
             Self::DisconnectAll => Request::DisconnectAll,
             Self::SetOptions { id, options } => Request::SetOptions { id, options },
@@ -71,22 +72,44 @@ async fn ask(app: &AppHandle, request: Request) -> Result<Response> {
     result
 }
 
-/// Installs the helper if it is missing or from another version. The system asks for an
-/// administrator; ZeroHub has no screen of its own for this yet, see docs/design-gaps.md.
-async fn ensure_helper(app: &AppHandle) -> Result<()> {
-    refresh(app).await;
-    if app.state::<AppState>().snapshot().helper == HelperStatus::Ready {
-        return Ok(());
+/// What came of a step that needs an administrator.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Done,
+    Denied,
+}
+
+/// Runs such a step and waits until the helper answers, if there is one.
+async fn as_admin(app: &AppHandle, step: fn() -> anyhow::Result<()>) -> Result<Outcome> {
+    match tauri::async_runtime::spawn_blocking(step).await.map_err(|e| e.to_string())? {
+        Ok(()) => {}
+        Err(e) if e.is::<Denied>() => return Ok(Outcome::Denied),
+        Err(e) => return Err(text(e)),
     }
-    tauri::async_runtime::spawn_blocking(helper::install).await.map_err(|e| e.to_string())?.map_err(text)?;
     for _ in 0..60 {
         refresh(app).await;
-        if app.state::<AppState>().snapshot().helper == HelperStatus::Ready {
-            return Ok(());
+        if matches!(app.state::<AppState>().snapshot().helper, HelperStatus::Ready | HelperStatus::Missing) {
+            return Ok(Outcome::Done);
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
-    Err("The helper did not start".into())
+    Err("The helper did not start.".into())
+}
+
+#[tauri::command]
+pub async fn install_helper(app: AppHandle) -> Result<Outcome> {
+    as_admin(&app, helper::install).await
+}
+
+#[tauri::command]
+pub async fn install_netbird(app: AppHandle) -> Result<Outcome> {
+    as_admin(&app, helper::install_client).await
+}
+
+#[tauri::command]
+pub async fn restart_helper(app: AppHandle) -> Result<Outcome> {
+    as_admin(&app, helper::restart).await
 }
 
 fn network(app: &AppHandle, id: &str) -> Result<NetworkView> {
@@ -107,46 +130,6 @@ fn open_login(app: &AppHandle, network: &NetworkView) -> Result<bool> {
     }
 }
 
-async fn confirm(app: &AppHandle, title: &str, message: &str, action: &str) -> bool {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app
-        .dialog()
-        .message(message)
-        .title(title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(action.into(), "Cancel".into()));
-    if let Some(main) = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) {
-        dialog = dialog.parent(&main);
-    }
-    dialog.show(move |yes| {
-        let _ = tx.send(yes);
-    });
-    rx.await.unwrap_or(false)
-}
-
-/// After an update the old helper still runs, or on Windows none at all. Asked once per start.
-pub async fn offer_update(app: AppHandle) {
-    let mut tries = 0;
-    loop {
-        refresh(&app).await;
-        match app.state::<AppState>().snapshot().helper {
-            HelperStatus::Ready => return,
-            HelperStatus::Outdated => break,
-            HelperStatus::Missing if !helper::was_installed() => return,
-            // At login the helper may start later than the app.
-            HelperStatus::Missing if tries < 15 => tries += 1,
-            HelperStatus::Missing => break,
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
-    let text = "The ZeroHub helper on this device is missing or from another version. Your networks need it. Updating it needs an administrator.";
-    if confirm(&app, "Update the ZeroHub helper?", text, "Update").await
-        && let Err(e) = ensure_helper(&app).await
-    {
-        eprintln!("update the helper: {e}");
-    }
-}
-
 #[tauri::command]
 pub async fn snapshot(app: AppHandle) -> Snapshot {
     refresh(&app).await;
@@ -158,20 +141,43 @@ pub async fn change(app: AppHandle, change: Change) -> Result<()> {
     ask(&app, change.request()?).await.map(drop)
 }
 
+/// The field of the dialog an error belongs to.
+#[derive(Debug, Serialize)]
+#[serde(tag = "field", content = "message", rename_all = "snake_case")]
+pub enum AddError {
+    Server,
+    Key,
+    Other(String),
+}
+
+impl From<anyhow::Error> for AddError {
+    fn from(e: anyhow::Error) -> Self {
+        match Fault::problem_of(&e) {
+            Problem::Unreachable => Self::Server,
+            Problem::KeyRejected => Self::Key,
+            Problem::Stopped | Problem::Other => Self::Other(text(e)),
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn add_network(app: AppHandle, network: NewNetwork) -> Result<Added> {
-    ensure_helper(&app).await?;
+pub async fn add_network(app: AppHandle, network: NewNetwork) -> std::result::Result<Added, AddError> {
     let NewNetwork { name, management_url, hue, setup_key } = network;
+    let management_url = validate_management_url(&management_url)?;
+    if let Err(e) = probe::check(Provider::Netbird, &management_url).await {
+        eprintln!("{management_url}: {e:#}");
+        return Err(AddError::Server);
+    }
     let add = Request::Add { provider: Provider::Netbird, name, management_url, hue: Some(hue) };
-    let Response::Network { network } = helper::call(add).await.map_err(text)? else {
-        return Err("unexpected answer from the helper".into());
+    let Response::Network { network } = helper::call(add).await? else {
+        return Err(AddError::Other("unexpected answer from the helper".into()));
     };
     let id = network.id;
     app.state::<AppState>().fresh().insert(id.clone());
     let connected = match helper::call(Request::Connect { id: id.clone(), setup_key }).await {
-        Ok(Response::Network { network }) => open_login(&app, &network),
-        Ok(_) => Err("unexpected answer from the helper".into()),
-        Err(e) => Err(text(e)),
+        Ok(Response::Network { network }) => open_login(&app, &network).map_err(AddError::Other),
+        Ok(_) => Err(AddError::Other("unexpected answer from the helper".into())),
+        Err(e) => Err(e.into()),
     };
     if connected.is_err() {
         // The dialog stays open with the reason, and adding again must not leave two behind.
@@ -183,7 +189,6 @@ pub async fn add_network(app: AppHandle, network: NewNetwork) -> Result<Added> {
 
 #[tauri::command]
 pub async fn import_profiles(app: AppHandle) -> Result<()> {
-    ensure_helper(&app).await?;
     let result = import::run(&app).await.map_err(text);
     refresh(&app).await;
     result
@@ -203,20 +208,33 @@ pub async fn connect(app: AppHandle, id: String) -> Result<bool> {
 
 #[tauri::command]
 pub async fn cancel_login(app: AppHandle, id: String, forget: bool) -> Result<()> {
-    // Without a question only a network that never held anything can go.
+    // Without a question, only a network that never held anything can go.
     let fresh = app.state::<AppState>().fresh().remove(&id);
     let request = if forget && fresh { Request::Remove { id } } else { Request::Disconnect { id } };
     ask(&app, request).await.map(drop)
 }
 
+/// The web view asks for a confirmation first.
 #[tauri::command]
 pub async fn remove_network(app: AppHandle, id: String) -> Result<()> {
-    let name = network(&app, &id)?.name;
-    let text = "Its keys and settings are deleted from this device.";
-    if confirm(&app, &format!("Remove {name}?"), text, "Remove network").await {
-        ask(&app, Request::Remove { id }).await?;
-    }
-    Ok(())
+    ask(&app, Request::Remove { id }).await.map(drop)
+}
+
+/// Copies what someone needs to look into a problem.
+#[tauri::command]
+pub fn copy_details(app: AppHandle, id: String) -> Result<()> {
+    let n = network(&app, &id)?;
+    let details = format!(
+        "ZeroHub {} on {}\nNetwork: {}\nServer: {}\nInterface: {}\nProblem: {:?}\nDetails: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        n.name,
+        n.management_url,
+        n.interface.as_deref().unwrap_or("none"),
+        n.problem.unwrap_or(Problem::Other),
+        n.error.as_deref().unwrap_or("none"),
+    );
+    app.clipboard().write_text(details).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

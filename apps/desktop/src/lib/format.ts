@@ -1,4 +1,4 @@
-import type { Network, Peer, Route, State } from "./types";
+import type { Network, Peer, Route } from "./types";
 
 export function rate(bytesPerSecond: number): string {
   if (bytesPerSecond < 1000) return `${Math.round(bytesPerSecond)} B/s`;
@@ -9,15 +9,21 @@ export function rate(bytesPerSecond: number): string {
   return "";
 }
 
-export function status(state: State): string {
-  switch (state) {
+export function status(n: Pick<Network, "state" | "problem">): string {
+  switch (n.state) {
     case "connected": return "Connected";
     case "connecting": return "Connecting…";
     case "needs_login": return "Sign-in expired";
-    // Not designed yet, see docs/design-gaps.md.
-    case "error": return "Not connected";
+    case "error": return n.problem === "stopped" ? "Service stopped" : "Can’t connect";
     case "off": return "Off";
   }
+}
+
+/** The line below the name: the server, or what is wrong with it. */
+export function subline(n: Network): string {
+  if (n.state !== "error") return host(n.management_url);
+  if (n.problem === "unreachable") return "Server didn’t answer";
+  return n.problem === "stopped" ? "Service stopped" : (n.error ?? "Can’t connect");
 }
 
 export function host(url: string): string {

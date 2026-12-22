@@ -18,17 +18,27 @@ administrator, userspace network. "Real" means interfaces, routes and DNS of the
 | Setup key | | Pass |
 | A killed daemon comes back, a restarted helper reconnects without a new login | | Pass |
 | Removing a network deletes its keys | | Pass |
+| A client that ends twice within a minute stays stopped until "Restart" | | Pass |
+| A silent server is tried again every 30 seconds | | Pass, connected 31 s after it came back |
+| Other networks connect while one waits for a silent server | | Pass |
+| Turning off or removing a network that waits for a silent server | | Pass, within 2 s plus 10 s if it was connected |
+| A rejected setup key, a website or a dead address instead of a server | | Pass |
+| A server with an untrusted certificate is refused | | Pass |
 
 The real tests used an earlier helper with the stock NetBird client.
 
 The app was run on macOS against the lab: overview, routes, network page, settings, sign-in and
-cancel, confirmation before removal, tray panel, quit and disconnect. The Windows look was checked
-in a browser with made-up data.
+cancel, a wrong address and a rejected setup key in the Add dialog, a stopped service and its
+restart, rename, a stopped helper, removal, tray panel, quit and disconnect. The Windows look, the
+first setup and every number of networks from 0 to 15 were checked in a browser with made-up data.
 
 ## Not tested yet
 
 - **Anything on Windows.** The code is type-checked for it, and CI builds and runs the unit tests.
-- Installing the helper from the app, and updating an older one.
+- Installing, updating and restarting the helper from the app, and a denied administrator prompt.
+- The text of "Copy details".
+- Adding a server on the internet from the app: here a firewall held the connection of the test
+  program. TLS was tested with a local server.
 - The included client as administrator, and more than two networks.
 - Sleep and wake, changing Wi-Fi, restarting the computer, removing the helper.
 - Intel Macs, and macOS before 27. Older versions use another window material.

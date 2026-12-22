@@ -9,11 +9,13 @@ import { AddNetwork, WaitForLogin } from "./screens/add";
 import { Empty } from "./screens/empty";
 import { NetworkPage } from "./screens/network";
 import { Overview } from "./screens/overview";
+import { RemoveNetwork } from "./screens/remove";
 import { Routes } from "./screens/routes";
 import { Settings } from "./screens/settings";
+import { needsSetup, Setup } from "./screens/setup";
 import { AppProvider, useWindowSize } from "./ui/app";
 import { Button, Dot, NetworkControl, Tip } from "./ui/controls";
-import { ActivityIcon, Logo, OverviewIcon, PlusIcon, RoutesIcon, SettingsIcon } from "./ui/icons";
+import { ActivityIcon, AlertIcon, Logo, OverviewIcon, PencilIcon, PlusIcon, RoutesIcon, SettingsIcon } from "./ui/icons";
 import { Lens } from "./ui/lens";
 import { NetworkMenu } from "./ui/menu";
 
@@ -42,6 +44,44 @@ function Captions({ api }: { api: Backend }) {
   );
 }
 
+/** The name of a network as a text field in place of the title. */
+function NameField({ name, save, close }: { name: string; save: (name: string) => void; close: () => void }) {
+  return (
+    <input
+      className="input name" aria-label="Network name" defaultValue={name} maxLength={64} autoFocus onFocus={(e) => e.target.select()}
+      onKeyDown={(e) => {
+        // Enter also ends a word in an input method, for example in Vietnamese or Japanese.
+        if (e.nativeEvent.isComposing) return;
+        const value = e.currentTarget.value.trim();
+        if (e.key === "Escape") close();
+        if (e.key === "Enter" && value) {
+          if (value !== name) save(value);
+          close();
+        }
+      }}
+    />
+  );
+}
+
+function HelperStopped({ api, mac, run }: { api: Backend; mac: boolean; run: (work: Promise<unknown>) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div role="alert" className="card notice above">
+      <AlertIcon />
+      <div className="grow">
+        <div style={{ fontWeight: 600 }}>ZeroHub’s helper has stopped</div>
+        <div className="dim pretty">
+          No network can connect until it’s running again. Your settings are safe.{" "}
+          {mac ? "macOS will ask for an administrator password." : "Windows will ask for permission."}
+        </div>
+      </div>
+      <Button kind="primary" disabled={busy} onClick={() => { setBusy(true); run(api.restartHelper().finally(() => setBusy(false))); }}>
+        Restart helper
+      </Button>
+    </div>
+  );
+}
+
 /** Networks whose login expired while the app was watching, with the time it happened. */
 function useExpired(networks: Network[], waiting?: string) {
   const [expired, setExpired] = useState<Record<string, number>>({});
@@ -63,7 +103,20 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const size = useWindowSize();
   const [screen, setScreen] = useState<Screen>("overview");
   const [overlay, setOverlay] = useState<Overlay>();
-  const networks = useMemo(() => snap.overview.networks.filter((n) => n.managed), [snap]);
+  const [editing, setEditing] = useState(false);
+  const [asking, setAsking] = useState<string>();
+  /** On their way out: leaving a network can take a few seconds. */
+  const [removed, setRemoved] = useState<string[]>([]);
+  const networks = useMemo(() => snap.overview.networks.filter((n) => n.managed && !removed.includes(n.id)), [snap, removed]);
+  // Stays until Continue, also after everything is in place.
+  const missing = needsSetup(snap);
+  const [setup, setSetup] = useState(missing);
+  const [first, setFirst] = useState(snap.helper === "missing");
+  if (missing && !setup) {
+    setSetup(true);
+    setFirst(snap.helper === "missing");
+  }
+  const halted = snap.helper === "stopped" && !setup;
   const mac = snap.platform === "macos";
   const l = layout(snap.platform, size.width, size.height, networks.length, snap.settings.density);
   const waiting = overlay?.kind === "wait" ? networks.find((n) => n.id === overlay.id) : undefined;
@@ -89,6 +142,20 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     setOverlay(undefined);
   };
 
+  const go = (to: Screen, edit = false) => {
+    setScreen(to);
+    setEditing(edit);
+  };
+  const remove = (id: string) => {
+    setRemoved((ids) => [...ids, id]);
+    if (typeof screen === "object" && screen.network === id) go("overview");
+    // Comes back if it could not be removed.
+    run(api.removeNetwork(id).catch((e: unknown) => {
+      setRemoved((ids) => ids.filter((i) => i !== id));
+      throw e;
+    }));
+  };
+
   const current = typeof screen === "object" ? networks.find((n) => n.id === screen.network) : undefined;
   const page = typeof screen === "object" ? (current ? "network" : "overview") : screen;
   const empty = networks.length === 0;
@@ -97,10 +164,12 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const overlaps = snap.overview.overlaps.length;
 
   const [title, subtitle]: [string, string] =
-    page === "network" && current ? [current.name, `${status(current.state)}, ${host(current.management_url)}`]
+    page === "network" && current ? [current.name, `${status(current)}, ${host(current.management_url)}`]
     : page === "routes" ? ["Routes", `Where traffic from ${mac ? "this Mac" : "this PC"} goes`]
     : page === "activity" ? ["Activity", "Today"]
     : page === "settings" ? ["Settings", `ZeroHub ${snap.version}`]
+    : setup ? ["Setup", first ? `First time on this ${mac ? "Mac" : "PC"}` : "\u00a0"]
+    : snap.helper === "starting" || (halted && empty) ? ["Overview", "\u00a0"]
     : ["Overview", empty ? "No networks yet" : `${live} of ${networks.length}${l.rail ? "" : " networks"} connected`];
 
   const body: ReactNode =
@@ -108,12 +177,14 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     : page === "routes" ? <Routes picture={!l.rail} />
     : page === "activity" ? <Activity networks={networks} rail={l.rail} />
     : page === "settings" ? <Settings />
+    : setup ? <Setup done={() => setSetup(false)} />
+    : empty && snap.helper !== "ready" ? null
     : empty ? <Empty add={() => setOverlay({ kind: "add" })} />
-    : <Overview layout={l} networks={networks} open={(id) => setScreen({ network: id })} review={() => setScreen("routes")} />;
+    : <Overview layout={l} networks={networks} open={(id) => go({ network: id })} review={() => go("routes")} />;
 
   const nav = (id: "overview" | "routes" | "activity" | "settings", label: string, Icon: () => ReactNode) => (
     <Tip key={id} text={l.rail ? label : undefined}>
-      <button type="button" className="nav" aria-label={label} aria-current={page === id ? "page" : undefined} onClick={() => setScreen(id)}>
+      <button type="button" className="nav" aria-label={label} aria-current={page === id ? "page" : undefined} onClick={() => go(id)}>
         <Icon />
         {!l.rail && <span className="grow">{label}</span>}
         {id === "routes" && overlaps > 0 && (
@@ -125,7 +196,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const refract = snap.settings.refraction && !mac ? "refract" : "";
 
   return (
-    <AppProvider value={{ api, snap, run, signIn }}>
+    <AppProvider value={{ api, snap, run, signIn, halted, rename: (id) => go({ network: id }, true), remove: setAsking }}>
       {!mac && <Lens />}
       <div className="window">
         <div className="tint" />
@@ -141,11 +212,11 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
             {!l.rail && networks.map((n) => (
               <NetworkMenu key={n.id} network={n}>
                 <div className={`side-net ${current?.id === n.id ? "current" : ""}`}>
-                  <button type="button" className="nav" onClick={() => setScreen({ network: n.id })}>
+                  <button type="button" className="nav" onClick={() => go({ network: n.id })}>
                     <Dot hue={n.hue} state={n.state} />
                     <span className="grow" style={{ display: "flex", flexDirection: "column" }}>
                       <span className="strong clip">{n.name}</span>
-                      {!l.dense && <span className="faint" style={{ fontSize: 11.5 }}>{status(n.state)}</span>}
+                      {!l.dense && <span className={n.state === "error" ? "bad" : "faint"} style={{ fontSize: 11.5 }}>{status(n)}</span>}
                     </span>
                   </button>
                   <NetworkControl network={n} onConnect={() => signIn(n.id)} onDisconnect={() => run(api.change({ cmd: "disconnect", id: n.id }))} />
@@ -159,8 +230,20 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
         <main className={`main ${l.rail ? "rail-page" : ""}`}>
           {!mac && <Captions api={api} />}
           <header className="head">
-            <div className="grow"><h1 className="clip">{title}</h1><div className="dim clip">{subtitle}</div></div>
-            {page === "overview" && !empty && (
+            <div className="grow">
+              {page === "network" && current && editing && !halted ? (
+                <NameField name={current.name} save={(name) => run(api.change({ cmd: "rename", id: current.id, name }))} close={() => setEditing(false)} />
+              ) : (
+                <div className="row" style={{ gap: 4 }}>
+                  <h1 className="clip">{title}</h1>
+                  {page === "network" && !halted && (
+                    <button type="button" className="pencil" aria-label="Rename network" title="Rename" onClick={() => setEditing(true)}><PencilIcon /></button>
+                  )}
+                </div>
+              )}
+              <div className="dim clip">{subtitle}</div>
+            </div>
+            {page === "overview" && !empty && !setup && !halted && (
               <div className={`bar lens ${refract}`}>
                 {l.showAll && (
                   <Button kind="plain" onClick={() => run(api.change({ cmd: anyOn ? "disconnect_all" : "connect_all" }))}>
@@ -171,6 +254,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
               </div>
             )}
           </header>
+          {halted && <HelperStopped api={api} mac={mac} run={run} />}
           {body}
         </main>
       </div>
@@ -186,6 +270,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
           </Dialog.Overlay>
         </Dialog.Portal>
       </Dialog.Root>
+      <RemoveNetwork network={networks.find((n) => n.id === asking)} close={() => setAsking(undefined)} remove={remove} />
       {networks.filter((n) => expired[n.id] && n.state === "needs_login").map((n) => (
         <Toast.Root key={n.id} className="toast sheet" duration={Infinity} onOpenChange={(open) => !open && dismiss(n.id)}>
           <div>

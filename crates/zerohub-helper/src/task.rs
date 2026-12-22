@@ -1,6 +1,6 @@
 //! One task per network. It owns the client process and everything the network holds on the host.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 use zerohub_core::arbiter::Offer;
 use zerohub_core::dns::{DnsPlan, resolver_address};
-use zerohub_core::model::{DnsRule, Network, NetworkView, Peer, State};
+use zerohub_core::model::{DnsRule, Fault, Network, NetworkView, Peer, Problem, State};
 use zerohub_core::provider::{Endpoint, Engine, LaunchSpec, LoginOutcome, Mode, Session, Snapshot, engine};
 
 use crate::hostdns;
@@ -20,7 +20,12 @@ const TICK: Duration = Duration::from_secs(2);
 /// While connecting, so that routes and DNS follow quickly.
 const FAST_TICK: Duration = Duration::from_millis(400);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
-const RETRY: Duration = Duration::from_secs(15);
+/// Between attempts to reach a server that does not answer. The interface names this number.
+const RETRY: Duration = Duration::from_secs(30);
+/// The client looks for the server on its own; after this long the user should know.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// A client that ends twice within this time is not started again without the user.
+const CRASH_WINDOW: Duration = Duration::from_secs(60);
 
 pub enum Order {
     Connect { setup_key: Option<String>, reply: oneshot::Sender<Result<()>> },
@@ -36,6 +41,18 @@ pub enum Order {
     LoginDone { attempt: u64, result: Result<()> },
 }
 
+/// A login that gave way to a newer order, which decides how things go on.
+#[derive(Debug)]
+struct Interrupted;
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("canceled")
+    }
+}
+
+impl std::error::Error for Interrupted {}
+
 type SharedSession = Arc<dyn Session>;
 
 struct Task {
@@ -44,6 +61,9 @@ struct Task {
     net: Network,
     spec: LaunchSpec,
     tx: mpsc::Sender<Order>,
+    rx: mpsc::Receiver<Order>,
+    /// Orders that came during a login.
+    waiting: VecDeque<Order>,
     child: Option<Child>,
     session: Option<SharedSession>,
     /// The user wants this network connected.
@@ -53,6 +73,9 @@ struct Task {
     login: Option<tokio::task::JoinHandle<()>>,
     dns: Option<DnsPlan>,
     retry_at: Instant,
+    /// When the client process last ended on its own.
+    crashed: Option<Instant>,
+    connecting_since: Instant,
     traffic: Option<(Instant, u64, u64)>,
     view: NetworkView,
 }
@@ -66,6 +89,8 @@ pub fn spawn(shared: Arc<Shared>, net: Network, wanted: bool) -> mpsc::Sender<Or
         shared,
         net,
         tx: tx.clone(),
+        rx,
+        waiting: VecDeque::new(),
         child: None,
         session: None,
         wanted,
@@ -73,22 +98,24 @@ pub fn spawn(shared: Arc<Shared>, net: Network, wanted: bool) -> mpsc::Sender<Or
         login: None,
         dns: None,
         retry_at: Instant::now(),
+        crashed: None,
+        connecting_since: Instant::now(),
         traffic: None,
         view: NetworkView::default(),
     };
     task.view = task.blank();
     task.publish();
-    tokio::spawn(task.run(rx));
+    tokio::spawn(task.run());
     tx
 }
 
 impl Task {
-    async fn run(mut self, mut rx: mpsc::Receiver<Order>) {
+    async fn run(mut self) {
         // A deadline instead of a pause per turn: frequent orders must not hold back the updates.
         let mut next = Instant::now();
         loop {
             tokio::select! {
-                order = rx.recv() => match order {
+                order = next_order(&mut self.waiting, &mut self.rx) => match order {
                     None => return,
                     Some(Order::Stop { forget, reply }) => {
                         self.stop(forget).await;
@@ -110,19 +137,20 @@ impl Task {
         match order {
             Order::Connect { setup_key, reply } => {
                 self.wanted = true;
-                let result = self.connect(setup_key.as_deref()).await;
+                let result = self.connect(setup_key.as_deref(), false).await;
                 if setup_key.is_some() && result.is_err() {
                     // The key is not kept, so trying again without it makes no sense.
                     self.wanted = false;
                 }
                 self.note(&result);
                 self.publish();
-                let _ = reply.send(result);
+                // Turning a network off while it connects is not an error.
+                let _ = reply.send(result.or_else(|e| if e.is::<Interrupted>() { Ok(()) } else { Err(e) }));
             }
             Order::Start => {
                 self.wanted = true;
                 self.retry_at = Instant::now();
-                self.view.state = State::Connecting;
+                self.begin();
                 self.tick().await;
             }
             Order::Disconnect { reply } => {
@@ -147,11 +175,12 @@ impl Task {
         let reconnect = self.net.options.needs_reconnect(&net.options);
         self.net = net;
         self.view.options = self.net.options;
+        self.view.name.clone_from(&self.net.name);
         if !self.wanted || self.login.is_some() {
             return;
         }
         if reconnect && self.running() {
-            let result = self.connect(None).await;
+            let result = self.connect(None, false).await;
             self.note(&result);
         } else if self.view.state == State::Connected {
             self.tick().await;
@@ -164,7 +193,7 @@ impl Task {
         match (result, self.session.clone()) {
             (Ok(()), Some(session)) => {
                 let result = self.up(&session).await;
-                self.view.state = State::Connecting;
+                self.begin();
                 self.note(&result);
             }
             (Ok(()), None) => self.note(&Err(anyhow!("the client stopped during the login"))),
@@ -178,11 +207,26 @@ impl Task {
     }
 
     fn note(&mut self, result: &Result<()>) {
-        if let Err(e) = result {
-            self.view.state = State::Error;
-            self.view.error = Some(format!("{e:#}"));
+        if let Err(e) = result
+            && !e.is::<Interrupted>()
+        {
+            self.fail(Fault::problem_of(e), format!("{e:#}"));
             self.retry_at = Instant::now() + RETRY;
         }
+    }
+
+    fn fail(&mut self, problem: Problem, error: String) {
+        self.view.state = State::Error;
+        self.view.problem = Some(problem);
+        self.view.error = Some(error);
+    }
+
+    /// Shows a new attempt to connect.
+    fn begin(&mut self) {
+        self.view.state = State::Connecting;
+        self.view.problem = None;
+        self.view.error = None;
+        self.connecting_since = Instant::now();
     }
 
     fn publish(&self) {
@@ -249,7 +293,8 @@ impl Task {
             }
             if !self.running() || Instant::now() > deadline {
                 self.kill().await;
-                bail!("the client did not start; see {}", self.spec.state_dir.join("client.log").display());
+                let log = self.spec.state_dir.join("client.log");
+                bail!(Fault::new(Problem::Stopped, format!("the client did not start; see {}", log.display())));
             }
             sleep(Duration::from_millis(200)).await;
         }
@@ -260,20 +305,43 @@ impl Task {
         session.up().await
     }
 
-    async fn connect(&mut self, setup_key: Option<&str>) -> Result<()> {
+    /// `quiet`: an attempt nobody asked for. A problem stays visible until it is solved.
+    async fn connect(&mut self, setup_key: Option<&str>, quiet: bool) -> Result<()> {
         self.abandon_login();
         self.release().await;
-        self.view.state = State::Connecting;
-        self.publish();
+        if self.view.problem == Some(Problem::Stopped) {
+            // It may still run without answering.
+            self.kill().await;
+        }
+        if !quiet {
+            self.begin();
+            self.publish();
+        }
         let session = self.ensure_client().await?;
         // Brings the client to a known state; a login waits while it is connecting.
         let _ = session.down().await;
         let hostname = self.shared.cfg.hostname.clone();
-        match session.login(&self.net, setup_key, &hostname).await? {
-            LoginOutcome::Ready => self.up(&session).await,
+        let net = self.net.clone();
+        // The client needs half a minute to give up on a server, and obeys nothing meanwhile.
+        let outcome = tokio::select! {
+            outcome = session.login(&net, setup_key, &hostname) => Some(outcome),
+            () = self.newer_order() => None,
+        };
+        let Some(outcome) = outcome else {
+            self.kill().await;
+            bail!(Interrupted);
+        };
+        match outcome? {
+            LoginOutcome::Ready => {
+                self.up(&session).await?;
+                self.begin();
+                Ok(())
+            }
             LoginOutcome::NeedsBrowser { url, code } => {
                 zerohub_core::model::validate_login_url(&url)?;
                 self.view.state = State::NeedsLogin;
+                self.view.problem = None;
+                self.view.error = None;
                 self.view.login_url = Some(url);
                 let (tx, attempt) = (self.tx.clone(), self.attempt);
                 self.login = Some(tokio::spawn(async move {
@@ -281,6 +349,20 @@ impl Task {
                     let _ = tx.send(Order::LoginDone { attempt, result }).await;
                 }));
                 Ok(())
+            }
+        }
+    }
+
+    /// Returns when an order arrives that makes the current login pointless.
+    async fn newer_order(&mut self) {
+        while let Some(order) = self.rx.recv().await {
+            match order {
+                // Without a connection there is nothing to give up, and other networks wait for this.
+                Order::Routes { reply, .. } => drop(reply.send(())),
+                Order::Update(_) | Order::LoginDone { .. } => self.waiting.push_back(order),
+                Order::Connect { .. } | Order::Start | Order::Disconnect { .. } | Order::Stop { .. } => {
+                    return self.waiting.push_back(order);
+                }
             }
         }
     }
@@ -296,38 +378,67 @@ impl Task {
         if !self.wanted || self.login.is_some() {
             return;
         }
+        if self.view.problem == Some(Problem::Stopped) {
+            return;
+        }
         if !self.running() {
-            if self.view.state == State::Connected {
-                self.release().await;
-                self.view.state = State::Connecting;
+            if self.child.is_some() && !self.crash().await {
+                return;
             }
             return self.retry().await;
         }
         let Some(session) = self.session.clone() else { return };
         match session.snapshot().await {
             Ok(snap) => self.absorb(&session, snap).await,
+            Err(_) if !self.running() => {}
             Err(e) => {
-                self.view.state = State::Error;
-                self.view.error = Some(format!("{e:#}"));
+                self.release().await;
+                self.fail(Problem::Stopped, format!("{e:#}"));
             }
         }
+    }
+
+    /// The client ended on its own. Returns whether to start it again without asking.
+    async fn crash(&mut self) -> bool {
+        self.kill().await;
+        self.release().await;
+        let again = self.crashed.replace(Instant::now()).is_some_and(|last| last.elapsed() < CRASH_WINDOW);
+        if again {
+            let log = self.spec.state_dir.join("client.log");
+            self.fail(Problem::Stopped, format!("the client ended twice within a minute; see {}", log.display()));
+        } else {
+            self.begin();
+            self.retry_at = Instant::now();
+        }
+        !again
     }
 
     async fn retry(&mut self) {
         if Instant::now() >= self.retry_at {
             self.retry_at = Instant::now() + RETRY;
-            let result = self.connect(None).await;
+            let result = self.connect(None, self.view.state == State::Error).await;
             self.note(&result);
         }
     }
 
     async fn absorb(&mut self, session: &SharedSession, snap: Snapshot) {
         if snap.state != State::Connected {
-            let error = snap.error.or(self.view.error.take());
+            let was_on = self.view.state == State::Connected;
             self.release().await;
-            self.view.error = error;
+            if was_on {
+                self.begin();
+            }
             match snap.state {
-                State::Connecting | State::NeedsLogin => self.view.state = snap.state,
+                State::Connecting => {
+                    if let Some(error) = snap.error.filter(|_| self.connecting_since.elapsed() > PATIENCE) {
+                        self.fail(Problem::Unreachable, error);
+                    }
+                }
+                State::NeedsLogin => {
+                    self.view.state = State::NeedsLogin;
+                    self.view.problem = None;
+                    self.view.error = None;
+                }
                 // Idle or failed although the user wants it: try again, at a slow pace.
                 _ => self.retry().await,
             }
@@ -348,8 +459,7 @@ impl Task {
             self.release().await;
             let _ = session.down().await;
             self.wanted = false;
-            self.view.state = State::Error;
-            self.view.error = Some(conflict);
+            self.fail(Problem::Other, conflict);
             return;
         }
         self.measure(&snap.peers);
@@ -357,6 +467,7 @@ impl Task {
             let _ = std::fs::write(self.shared.cfg.paths.signed_in(&self.net.id), "");
         }
         self.view.state = State::Connected;
+        self.view.problem = None;
         self.view.error = None;
         self.view.address = Some(overlay);
         self.view.fqdn = Some(snap.fqdn);
@@ -439,7 +550,7 @@ impl Task {
         self.traffic = Some((now, rx, tx));
     }
 
-    /// Gives up what a connected network holds on the host.
+    /// Gives up what a connected network holds on the host. State and problem stay.
     async fn release(&mut self) {
         if self.dns.is_some() {
             match self.host_dns(None).await {
@@ -449,7 +560,12 @@ impl Task {
         }
         self.shared.board().arbiter.leave(&self.net.id);
         self.traffic = None;
-        self.view = NetworkView { state: self.view.state, ..self.blank() };
+        self.view = NetworkView {
+            state: self.view.state,
+            problem: self.view.problem,
+            error: self.view.error.take(),
+            ..self.blank()
+        };
     }
 
     async fn stop(&mut self, forget: bool) {
@@ -467,6 +583,8 @@ impl Task {
         }
         self.kill().await;
         self.view.state = State::Off;
+        self.view.problem = None;
+        self.view.error = None;
     }
 
     async fn kill(&mut self) {
@@ -482,6 +600,13 @@ impl Task {
         }
         let _ = child.start_kill();
         let _ = timeout(Duration::from_secs(5), child.wait()).await;
+    }
+}
+
+async fn next_order(waiting: &mut VecDeque<Order>, rx: &mut mpsc::Receiver<Order>) -> Option<Order> {
+    match waiting.pop_front() {
+        Some(order) => Some(order),
+        None => rx.recv().await,
     }
 }
 

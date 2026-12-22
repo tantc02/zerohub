@@ -1,7 +1,8 @@
 // Made-up data for working on the interface in a browser: `pnpm dev`, then for example
 // http://127.0.0.1:5317/?platform=windows&theme=dark&count=15&window=tray
+// sample=errors|helper, setup=need|denied|old. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
 import type { Backend } from "../lib/api";
-import type { Change, Hue, Network, Snapshot } from "../lib/types";
+import type { AddError, Change, Hue, Network, Outcome, Snapshot } from "../lib/types";
 
 const NAMES: [string, Hue][] = [
   ["Production", "blue"], ["Home", "orange"], ["Staging", "teal"], ["Client A", "pink"], ["Warehouse", "purple"], ["Clinic", "green"],
@@ -20,7 +21,7 @@ function network(i: number): Network {
     id: `n${i}`, provider: "netbird", name, hue, state, managed: true, wanted: on,
     management_url: i % 2 ? "https://api.netbird.io" : `https://netbird.${name.toLowerCase().replace(" ", "-")}.example`,
     options: { auto_connect: true, accept_routes: true, use_dns: true, allow_ssh: false, block_inbound: false, quantum_resistant: i === 0 },
-    login_url: null, error: null, address: on ? `${net}.14.7/16` : null, fqdn: "laptop.example", interface: `utun${101 + i}`, wg_port: 51821 + i,
+    login_url: null, problem: null, error: null, address: on ? `${net}.14.7/16` : null, fqdn: "laptop.example", interface: `utun${101 + i}`, wg_port: 51821 + i,
     peers: on ? (["direct", "direct", "relayed", "idle", "offline"] as const).map((link, p) => ({
       name: ["database", "gateway", "grafana", "runner", "backup"][p]!, ip: `${net}.14.${p + 2}`, link,
       latency_ms: link === "direct" ? 8 + p * 3 : link === "relayed" ? 46 : null, since: Date.now() / 1000 - 3 * 86400 - 60, rx_bytes: 0, tx_bytes: 0,
@@ -37,7 +38,7 @@ export function mock(): Backend {
   const listeners = new Set<(s: Snapshot) => void>();
   const networks = Array.from({ length: Number(query.get("count") ?? 5) }, (_, i) => network(i));
   let snap: Snapshot = {
-    platform: query.get("platform") === "windows" ? "windows" : "macos", version: "0.1.0", helper: "ready", launch_at_login: false,
+    platform: query.get("platform") === "windows" ? "windows" : "macos", version: "0.1.0", helper: "ready", client: "ready", launch_at_login: false,
     reduce_transparency: false, importable: 2,
     settings: {
       theme: (query.get("theme") as "dark") ?? "light", material: (query.get("material") as "solid") ?? "regular", density: "comfortable",
@@ -53,6 +54,25 @@ export function mock(): Backend {
       ] : [],
     },
   };
+  const setup = query.get("setup");
+  if (setup) snap = { ...snap, helper: setup === "old" ? "outdated" : "missing", client: setup === "need" ? "missing" : setup === "old" ? "outdated" : "ready", overview: { ...snap.overview, networks: [], overlaps: [] } };
+  if (query.get("sample") === "helper") {
+    const off = snap.overview.networks.map((n) => ({ ...n, state: "off" as const, wanted: false, address: null, peers: [], login_url: null }));
+    snap = { ...snap, helper: "stopped", overview: { ...snap.overview, networks: off, overlaps: [] } };
+  }
+  if (query.get("sample") === "errors") {
+    const broken = { state: "error" as const, address: null, peers: [] };
+    networks[0] = { ...networks[0]!, ...broken, problem: "unreachable", error: "192.0.2.1:443: no answer within 5 s" };
+    networks[1] = { ...networks[1]!, ...broken, problem: "stopped", error: "the client ended twice within a minute" };
+    snap = { ...snap, overview: { ...snap.overview, overlaps: [] } };
+  }
+  let denials = setup === "denied" ? 1 : 0;
+  const admin = async (change: Partial<Snapshot>): Promise<Outcome> => {
+    await new Promise((done) => setTimeout(done, 300));
+    if (denials-- > 0) return "denied";
+    update(change);
+    return "done";
+  };
   const update = (change: Partial<Snapshot>) => {
     snap = { ...snap, ...change };
     listeners.forEach((l) => l(snap));
@@ -60,13 +80,14 @@ export function mock(): Backend {
   const patch = (match: (n: Network) => boolean, change: Partial<Network>) =>
     update({ overview: { ...snap.overview, networks: snap.overview.networks.map((n) => (match(n) ? { ...n, ...change } : n)) } });
   const connect = (match: (n: Network) => boolean) => {
-    patch(match, { state: "connecting", wanted: true });
+    patch(match, { state: "connecting", wanted: true, problem: null, error: null });
     setTimeout(() => patch((n) => match(n) && n.wanted, { state: "connected", address: "100.90.0.1/16" }), 1100);
   };
   const change = (c: Change) => {
     if (c.cmd === "connect_all") connect((n) => !n.wanted && n.state !== "needs_login");
     if (c.cmd === "disconnect_all") patch((n) => n.wanted, { state: "off", wanted: false });
     if (c.cmd === "disconnect") patch((n) => n.id === c.id, { state: "off", wanted: false });
+    if (c.cmd === "rename") patch((n) => n.id === c.id, { name: c.name });
     if (c.cmd === "set_options") patch((n) => n.id === c.id, { options: c.options });
     if (c.cmd === "set_exit") update({ overview: { ...snap.overview, exit: c.exit } });
     if (c.cmd === "set_winner") update({ overview: { ...snap.overview, overlaps: snap.overview.overlaps.map((o) => ({ ...o, winner: c.id })) } });
@@ -82,6 +103,9 @@ export function mock(): Backend {
     },
     change: async (c) => change(c),
     addNetwork: async (n) => {
+      const fail = (field: "server" | "key") => Promise.reject({ field } satisfies AddError);
+      if (n.management_url.includes("wrong")) return fail("server");
+      if (n.setup_key?.includes("wrong")) return fail("key");
       const added = { ...network(snap.overview.networks.length % NAMES.length), ...n, id: `x${Date.now()}`, state: "needs_login" as const, login_url: "https://login.example/device" };
       update({ overview: { ...snap.overview, networks: [...snap.overview.networks, added] } });
       return { id: added.id, browser: true };
@@ -94,6 +118,10 @@ export function mock(): Backend {
     cancelLogin: async (id) => patch((n) => n.id === id, { state: "off", wanted: false, login_url: null }),
     removeNetwork: async (id) => update({ overview: { ...snap.overview, networks: snap.overview.networks.filter((n) => n.id !== id) } }),
     copyAddress: nothing,
+    copyDetails: nothing,
+    installHelper: () => admin({ helper: "ready", client: "ready" }),
+    installNetbird: () => admin({ client: "ready" }),
+    restartHelper: () => admin({ helper: "ready" }),
     openConsole: nothing,
     setSettings: async (settings) => update({ settings }),
     setLaunchAtLogin: async (on) => update({ launch_at_login: on }),

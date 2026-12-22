@@ -181,19 +181,39 @@ pub fn install(owner: &str) -> Result<()> {
     Ok(())
 }
 
+/// The installer puts the client next to the helper, there is no other source for it.
+pub fn install_client() -> Result<()> {
+    client_binary().map(drop)
+}
+
+pub fn restart() -> Result<()> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .context("this needs administrator rights")?;
+    let service = manager.open_service(SERVICE, ServiceAccess::START | ServiceAccess::STOP | ServiceAccess::QUERY_STATUS)?;
+    stop(&service)?;
+    service.start::<&str>(&[])?;
+    Ok(())
+}
+
+fn stop(service: &windows_service::service::Service) -> Result<()> {
+    if service.query_status()?.current_state == ServiceState::Stopped {
+        return Ok(());
+    }
+    service.stop()?;
+    for _ in 0..60 {
+        if service.query_status()?.current_state == ServiceState::Stopped {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Ok(())
+}
+
 pub fn uninstall() -> Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .context("this needs administrator rights")?;
     let service = manager.open_service(SERVICE, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS | ServiceAccess::DELETE)?;
-    if service.query_status()?.current_state != ServiceState::Stopped {
-        service.stop()?;
-        for _ in 0..60 {
-            if service.query_status()?.current_state == ServiceState::Stopped {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    }
+    stop(&service)?;
     service.delete()?;
     println!("removed; networks are kept in {}", paths().state.display());
     Ok(())
