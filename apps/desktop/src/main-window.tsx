@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Backend } from "./lib/api";
 import { host, status, time } from "./lib/format";
 import { layout } from "./lib/layout";
-import type { Network, Snapshot } from "./lib/types";
+import { device, NAMES, needsSetup, source } from "./lib/services";
+import type { Network, Service, Snapshot } from "./lib/types";
 import { Activity } from "./screens/activity";
 import { AddNetwork, WaitForLogin } from "./screens/add";
 import { Empty } from "./screens/empty";
@@ -12,20 +13,23 @@ import { Overview } from "./screens/overview";
 import { RemoveNetwork } from "./screens/remove";
 import { Routes } from "./screens/routes";
 import { Settings } from "./screens/settings";
-import { needsSetup, Setup } from "./screens/setup";
+import { ServicePage, Services } from "./screens/services";
+import { Setup } from "./screens/setup";
 import { AppProvider, useWindowSize } from "./ui/app";
 import { Button, Dot, NetworkControl, Tip } from "./ui/controls";
-import { ActivityIcon, AlertIcon, Logo, OverviewIcon, PencilIcon, PlusIcon, RoutesIcon, SettingsIcon } from "./ui/icons";
+import { ActivityIcon, AlertIcon, BackIcon, Logo, OverviewIcon, PencilIcon, PlusIcon, RoutesIcon, ServicesIcon, SettingsIcon } from "./ui/icons";
 import { Lens } from "./ui/lens";
 import { NetworkMenu } from "./ui/menu";
 
-type Screen = "overview" | "routes" | "activity" | "settings" | { network: string };
+type Page = "overview" | "routes" | "activity" | "services" | "settings";
+type Screen = Page | { network: string } | { service: Service["provider"] };
 type Overlay = { kind: "add" } | { kind: "wait"; id: string; added: boolean };
 
 const NAV = [
   ["overview", "Overview", OverviewIcon],
   ["routes", "Routes", RoutesIcon],
   ["activity", "Activity", ActivityIcon],
+  ["services", "Services", ServicesIcon],
 ] as const;
 
 function Captions({ api }: { api: Backend }) {
@@ -148,7 +152,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   };
   const remove = (id: string) => {
     setRemoved((ids) => [...ids, id]);
-    if (typeof screen === "object" && screen.network === id) go("overview");
+    if (typeof screen === "object" && "network" in screen && screen.network === id) go("overview");
     // Comes back if it could not be removed.
     run(api.removeNetwork(id).catch((e: unknown) => {
       setRemoved((ids) => ids.filter((i) => i !== id));
@@ -156,8 +160,10 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     }));
   };
 
-  const current = typeof screen === "object" ? networks.find((n) => n.id === screen.network) : undefined;
-  const page = typeof screen === "object" ? (current ? "network" : "overview") : screen;
+  const current = typeof screen === "object" && "network" in screen ? networks.find((n) => n.id === screen.network) : undefined;
+  // Goes back to the list when the copy it was about is gone.
+  const service = typeof screen === "object" && "service" in screen ? snap.services.find((s) => s.provider === screen.service && source(s)) : undefined;
+  const page = typeof screen !== "object" ? screen : "network" in screen ? (current ? "network" : "overview") : service ? "service" : "services";
   const empty = networks.length === 0;
   const live = networks.filter((n) => n.state === "connected").length;
   const anyOn = networks.some((n) => n.wanted);
@@ -167,6 +173,10 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     page === "network" && current ? [current.name, `${status(current)}, ${host(current.management_url)}`]
     : page === "routes" ? ["Routes", `Where traffic from ${mac ? "this Mac" : "this PC"} goes`]
     : page === "activity" ? ["Activity", "Today"]
+    : page === "services" ? ["Services", "The software that carries your networks"]
+    : page === "service" && service ? [NAMES[service.provider], {
+      official: `Official version, already on ${device(snap.platform)}`, own: `Installed by you, already on ${device(snap.platform)}`, managed: "Managed by ZeroHub",
+    }[source(service)!]]
     : page === "settings" ? ["Settings", `ZeroHub ${snap.version}`]
     : setup ? ["Setup", first ? `First time on this ${mac ? "Mac" : "PC"}` : "\u00a0"]
     : snap.helper === "starting" || (halted && empty) ? ["Overview", "\u00a0"]
@@ -176,15 +186,17 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     page === "network" && current ? <NetworkPage key={current.id} network={current} wide={!l.rail} />
     : page === "routes" ? <Routes picture={!l.rail} />
     : page === "activity" ? <Activity networks={networks} rail={l.rail} />
+    : page === "services" ? <Services open={(s) => go({ service: s.provider })} />
+    : page === "service" && service ? <ServicePage service={service} networks={networks} />
     : page === "settings" ? <Settings />
     : setup ? <Setup done={() => setSetup(false)} />
     : empty && snap.helper !== "ready" ? null
     : empty ? <Empty add={() => setOverlay({ kind: "add" })} />
     : <Overview layout={l} networks={networks} open={(id) => go({ network: id })} review={() => go("routes")} />;
 
-  const nav = (id: "overview" | "routes" | "activity" | "settings", label: string, Icon: () => ReactNode) => (
+  const nav = (id: Page, label: string, Icon: () => ReactNode) => (
     <Tip key={id} text={l.rail ? label : undefined}>
-      <button type="button" className="nav" aria-label={label} aria-current={page === id ? "page" : undefined} onClick={() => go(id)}>
+      <button type="button" className="nav" aria-label={label} aria-current={page === id || (id === "services" && page === "service") ? "page" : undefined} onClick={() => go(id)}>
         <Icon />
         {!l.rail && <span className="grow">{label}</span>}
         {id === "routes" && overlaps > 0 && (
@@ -235,6 +247,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
                 <NameField name={current.name} save={(name) => run(api.change({ cmd: "rename", id: current.id, name }))} close={() => setEditing(false)} />
               ) : (
                 <div className="row" style={{ gap: 4 }}>
+                  {page === "service" && <button type="button" className="pencil back" aria-label="Back to Services" onClick={() => go("services")}><BackIcon /></button>}
                   <h1 className="clip">{title}</h1>
                   {page === "network" && !halted && (
                     <button type="button" className="pencil" aria-label="Rename network" title="Rename" onClick={() => setEditing(true)}><PencilIcon /></button>

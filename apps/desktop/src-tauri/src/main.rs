@@ -7,6 +7,7 @@ mod commands;
 mod helper;
 mod import;
 mod probe;
+mod services;
 mod settings;
 mod state;
 mod tray;
@@ -42,8 +43,9 @@ fn main() {
             commands::remove_network,
             commands::copy_address,
             commands::copy_details,
-            commands::install_helper,
-            commands::install_netbird,
+            commands::set_up,
+            commands::use_service,
+            commands::update_service,
             commands::restart_helper,
             commands::open_console,
             commands::set_settings,

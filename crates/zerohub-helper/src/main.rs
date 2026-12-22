@@ -1,6 +1,7 @@
 //! ZeroHub's privileged part: runs one client per network and keeps them apart.
 
 mod board;
+mod clients;
 mod hostdns;
 mod manager;
 mod platform;
@@ -12,13 +13,19 @@ mod task;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use zerohub_core::provider::{Binary, Mode, Paths};
+use zerohub_core::model::Choice;
+use zerohub_core::provider::{Mode, Paths};
 
+use clients::Clients;
 use manager::{Config, Manager};
 
 const USAGE: &str = "\
-usage: zerohub-helper install --owner <uid or SID>   install and start the service (administrator)
-       zerohub-helper install-client                 put only the NetBird client in place (administrator)
+usage: zerohub-helper install --owner <uid or SID> --client <client>
+                                                     install and start the service (administrator)
+       zerohub-helper install-client <client>        put only a NetBird in place (administrator)
+                 <client>: managed, the one that comes with ZeroHub
+                           installed, the user's own although NetBird did not sign it
+                           none, the helper takes the user's own if NetBird signed it
        zerohub-helper restart                        restart the service (administrator)
        zerohub-helper uninstall                      stop and remove the service, keep the networks
        zerohub-helper run --owner <uid or SID>       run in the foreground (administrator)
@@ -29,11 +36,20 @@ fn flag(args: &[String], name: &str) -> Result<String> {
     args.get(at + 1).cloned().with_context(|| format!("{name} needs a value"))
 }
 
+fn client(value: &str) -> Result<Option<Choice>> {
+    Ok(match value {
+        "managed" => Some(Choice::Managed),
+        "installed" => Some(Choice::Installed),
+        "none" => None,
+        _ => bail!("unknown client {value}\n{USAGE}"),
+    })
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("install") => platform::install(&flag(&args, "--owner")?),
-        Some("install-client") => platform::install_client(),
+        Some("install") => platform::install(&flag(&args, "--owner")?, client(&flag(&args, "--client")?)?),
+        Some("install-client") => platform::install_client(client(&flag(&args, "install-client")?)?),
         Some("restart") => platform::restart(),
         Some("uninstall") => platform::uninstall(),
         Some("run") => {
@@ -51,7 +67,7 @@ pub fn run_privileged(owner: &str, stop: impl Future<Output = ()>) -> Result<()>
     platform::prepare()?;
     let cfg = Config {
         paths: platform::paths(),
-        binary: platform::client_binary()?,
+        clients: Clients::default(),
         mode: Mode::Tunnel,
         hostname: platform::hostname(),
     };
@@ -76,7 +92,7 @@ fn dev(dir: PathBuf, netbird: PathBuf) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
     let cfg = Config {
         paths: Paths { state: dir.join("state"), run: dir.join("run") },
-        binary: Binary { path: netbird, bundled: false },
+        clients: Clients::fixed(netbird),
         mode: Mode::Netstack { socks_base: 12080 },
         hostname: "zerohub-dev".into(),
     };

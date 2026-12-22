@@ -2,13 +2,13 @@ import { Dialog, Select } from "radix-ui";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { host } from "../lib/format";
 import { firstFreeHue, HUES, offeredHues } from "../lib/hues";
-import type { AddError, Network } from "../lib/types";
+import { NAMES, source } from "../lib/services";
+import type { AddError, Network, Service } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Segments } from "../ui/controls";
-import { ChevronsIcon } from "../ui/icons";
+import { ChevronsIcon, TickIcon } from "../ui/icons";
 
-/** Providers that work. With more than one, the dialog lets the user choose. */
-const PROVIDERS = [{ id: "netbird", name: "NetBird" }];
+const note = (s: Service) => ({ official: "Official", own: "Installed by you", managed: "Managed by ZeroHub", none: "Not installed yet" })[source(s) ?? "none"];
 
 const MESSAGES = {
   server: "No NetBird server answered at this address. Check the spelling, or ask your admin.",
@@ -40,7 +40,11 @@ export function AddNetwork({ networks, close, onAdded }: { networks: Network[]; 
     if (problem?.submitted) form.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
   }, [problem]);
   const [busy, setBusy] = useState(false);
+  const [provider, setProvider] = useState(snap.services[0]!.provider);
+  const service = snap.services.find((s) => s.provider === provider)!;
+  const install = source(service) === undefined;
   const { next } = snap.overview;
+  const full = !next && service.choice !== "off" && service.version !== null;
   const badUrl = problem?.field === "url";
   const badKey = problem?.field === "key";
   const checkUrl = () => {
@@ -54,7 +58,7 @@ export function AddNetwork({ networks, close, onAdded }: { networks: Network[]; 
     if (!checkUrl()) return;
     setBusy(true);
     try {
-      const added = await api.addNetwork({ name, management_url: url, hue, setup_key: method === "key" ? key.trim() : null });
+      const added = await api.addNetwork({ provider, name, management_url: url, hue, setup_key: method === "key" ? key.trim() : null });
       onAdded(added.id, added.browser);
     } catch (error) {
       const e = error as AddError;
@@ -71,22 +75,28 @@ export function AddNetwork({ networks, close, onAdded }: { networks: Network[]; 
     <form ref={form} onSubmit={submit}>
       <Dialog.Title asChild><h2 style={{ marginBottom: 18 }}>Add network</h2></Dialog.Title>
       <div style={{ display: "flex", flexDirection: "column", gap: 15 }}>
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <span id="provider" className="strong">Provider</span>
-          {PROVIDERS.length === 1 ? <span>{PROVIDERS[0]!.name}</span> : (
-            <Select.Root defaultValue={PROVIDERS[0]!.id}>
-              <Select.Trigger className="input" style={{ width: 200 }} aria-labelledby="provider"><Select.Value /><ChevronsIcon /></Select.Trigger>
-              <Select.Portal>
-                <Select.Content className="menu quiet sheet" position="popper" sideOffset={4} style={{ width: "var(--radix-select-trigger-width)" }}>
-                  <Select.Viewport>
-                    {PROVIDERS.map((p) => (
-                      <Select.Item key={p.id} className="item" value={p.id}><Select.ItemText>{p.name}</Select.ItemText><Select.ItemIndicator>✓</Select.ItemIndicator></Select.Item>
-                    ))}
-                  </Select.Viewport>
-                </Select.Content>
-              </Select.Portal>
-            </Select.Root>
-          )}
+        <div className="field">
+          <span id="service">Service</span>
+          <Select.Root value={service.provider} onValueChange={(v) => setProvider(v as Service["provider"])}>
+            <Select.Trigger className="input" style={{ gap: 8 }} aria-labelledby="service">
+              <span className="grow"><Select.Value>{NAMES[service.provider]}</Select.Value></span>
+              <span className="dim">{note(service)}</span>
+              <ChevronsIcon />
+            </Select.Trigger>
+            <Select.Portal>
+              <Select.Content className="menu quiet sheet" position="popper" sideOffset={4} style={{ width: "var(--radix-select-trigger-width)" }}>
+                <Select.Viewport>
+                  {snap.services.map((s) => (
+                    <Select.Item key={s.provider} className="item pick" value={s.provider}>
+                      <span style={{ width: 12 }}><Select.ItemIndicator><TickIcon /></Select.ItemIndicator></span>
+                      <span className="grow strong"><Select.ItemText>{NAMES[s.provider]}</Select.ItemText></span>
+                      <span className="dim">{note(s)}</span>
+                    </Select.Item>
+                  ))}
+                </Select.Viewport>
+              </Select.Content>
+            </Select.Portal>
+          </Select.Root>
         </div>
         <label className="field">Name<input className="input" required maxLength={64} autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="field">
@@ -127,15 +137,17 @@ export function AddNetwork({ networks, close, onAdded }: { networks: Network[]; 
             />
           ))}
         </div>
-        {next && (
-          <p className="dim" style={{ paddingTop: 14, borderTop: "1px solid var(--line)" }}>
-            Runs separately from your other networks, on {next.interface} and port {next.wg_port}.
+        {(install || full || next) && (
+          <p className="dim pretty" style={{ paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+            {install ? `ZeroHub installs ${NAMES[provider]} first. You only do this once.`
+              : full ? `Your own NetBird can run ${service.capacity} networks in ZeroHub. For more, choose the copy managed by ZeroHub in Services.`
+              : `Runs separately from your other networks, on ${next!.interface} and port ${next!.wg_port}.`}
           </p>
         )}
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}>
         <Button onClick={close}>Cancel</Button>
-        <Button kind="primary" type="submit" disabled={busy}>{method === "sso" ? "Continue in browser" : "Connect"}</Button>
+        <Button kind="primary" type="submit" disabled={busy || full}>{install ? "Install and continue" : method === "sso" ? "Continue in browser" : "Connect"}</Button>
       </div>
     </form>
   );

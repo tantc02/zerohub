@@ -48,6 +48,10 @@ fn title(profile: &InstalledProfile, url: &str) -> String {
     if host == "api.netbird.io" { "NetBird Cloud".into() } else { host.into() }
 }
 
+pub fn names(profiles: &[InstalledProfile], overview: &Overview) -> Vec<String> {
+    missing(profiles, overview).map(|(p, url)| title(p, &url)).collect()
+}
+
 pub async fn run(app: &AppHandle) -> Result<()> {
     let wanted: Vec<_> = {
         let state = app.state::<AppState>();
@@ -76,7 +80,6 @@ mod tests {
         ];
         let known = NetworkView { managed: true, management_url: "https://vpn.example.com".into(), ..Default::default() };
         let overview = Overview { networks: vec![known], ..Default::default() };
-        let found: Vec<_> = missing(&profiles, &overview).map(|(p, url)| title(p, &url)).collect();
-        assert_eq!(found, ["NetBird Cloud"]);
+        assert_eq!(names(&profiles, &overview), ["NetBird Cloud"]);
     }
 }

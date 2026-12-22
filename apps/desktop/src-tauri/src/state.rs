@@ -11,7 +11,8 @@ use tauri_plugin_notification::NotificationExt;
 use zerohub_core::model::{NetworkView, Overview, Request, State as NetworkState};
 use zerohub_core::provider::netbird::InstalledProfile;
 
-use crate::helper::{self, ClientStatus, Seen};
+use crate::helper::{self, Seen};
+use crate::services::{self, Service};
 use crate::settings::Settings;
 use crate::{import, tray, window};
 
@@ -36,12 +37,13 @@ pub struct Snapshot {
     platform: &'static str,
     version: &'static str,
     pub helper: HelperStatus,
-    client: ClientStatus,
+    pub services: Vec<Service>,
     pub overview: Overview,
     pub settings: Settings,
     launch_at_login: bool,
     pub reduce_transparency: bool,
-    importable: usize,
+    /// Names of profiles in the user's NetBird that are not in ZeroHub yet.
+    importable: Vec<String>,
 }
 
 pub struct AppState {
@@ -96,8 +98,13 @@ pub async fn refresh(app: &AppHandle) {
             (if starting { HelperStatus::Starting } else { HelperStatus::Stopped }, halted(last.overview))
         }
     };
-    let client = helper::client_status();
-    let importable = import::missing(&lock(&state.profiles), &overview).count();
+    let (overview, services) = tauri::async_runtime::spawn_blocking(move || {
+        let services = services::look(&overview);
+        (overview, services)
+    })
+    .await
+    .expect("look at the services");
+    let importable = import::names(&lock(&state.profiles), &overview);
     let launch_at_login = app.autolaunch().is_enabled().unwrap_or(false);
     let reduce_transparency = window::reduce_transparency();
     let (old, new) = {
@@ -106,7 +113,7 @@ pub async fn refresh(app: &AppHandle) {
             platform: std::env::consts::OS,
             version: env!("CARGO_PKG_VERSION"),
             helper,
-            client,
+            services,
             overview,
             settings: current.settings,
             launch_at_login,
@@ -149,6 +156,7 @@ fn halted(last: Overview) -> Overview {
     Overview {
         networks: last.networks.into_iter().filter(|n| n.managed).map(off).collect(),
         events: last.events,
+        services: last.services,
         ..Default::default()
     }
 }

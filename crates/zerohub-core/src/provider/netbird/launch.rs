@@ -6,14 +6,18 @@ use anyhow::{Context, Result};
 use serde_json::json;
 
 use super::super::{Binary, Endpoint, LaunchSpec, Mode, Paths};
-use crate::model::Network;
+use crate::model::{Choice, Network};
 
 /// NetBird removes every host route carrying its flag on each connect, whoever added it. macOS
 /// has three flags and an installed client uses the first, which leaves two. The bundled build
-/// can run without a flag and then removes nothing.
-pub fn capacity(binary: Option<&Binary>) -> u32 {
-    let bundled = binary.is_some_and(|b| b.bundled);
-    if cfg!(target_os = "macos") && !bundled { 2 } else { 32 }
+/// can run without a flag and then removes nothing. On Windows all daemons of an unchanged
+/// NetBird use the same network adapter, so none fits next to an installed one.
+pub fn capacity(choice: Choice) -> u32 {
+    match choice {
+        Choice::Managed => 32,
+        Choice::Installed if cfg!(target_os = "macos") => 2,
+        Choice::Installed | Choice::Off => 0,
+    }
 }
 
 pub fn interface_name(slot: u32) -> String {
@@ -140,7 +144,7 @@ mod tests {
         let flag = |s: LaunchSpec| s.env.into_iter().find(|e| e.0 == "NB_ROUTE_PROTO_FLAG").unwrap().1;
         assert_eq!([flag(env("a", 1, false)), flag(env("b", 2, false))], ["2", "3"]);
         assert_eq!(flag(env("c", 9, true)), "0");
-        assert_eq!(capacity(None), 2);
+        assert_eq!((capacity(Choice::Installed), capacity(Choice::Managed), capacity(Choice::Off)), (2, 32, 0));
     }
 
     #[test]

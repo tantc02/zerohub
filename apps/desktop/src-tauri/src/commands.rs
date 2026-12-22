@@ -6,14 +6,14 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use zerohub_core::model::{
-    ExitChoice, Fault, Hue, NetworkView, Options, Problem, Provider, Request, Response, State as NetworkState,
+    Choice, ExitChoice, Fault, Hue, NetworkView, Options, Problem, Provider, Request, Response, State as NetworkState,
     validate_login_url, validate_management_url,
 };
 
 use crate::helper::{self, Denied};
 use crate::settings::{self, Settings};
 use crate::state::{AppState, HelperStatus, Snapshot, refresh};
-use crate::{import, probe, tray, window};
+use crate::{import, probe, services, tray, window};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -53,6 +53,7 @@ impl Change {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewNetwork {
+    provider: Provider,
     name: String,
     management_url: String,
     hue: Hue,
@@ -73,7 +74,7 @@ async fn ask(app: &AppHandle, request: Request) -> Result<Response> {
 }
 
 /// What came of a step that needs an administrator.
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Done,
@@ -81,11 +82,11 @@ pub enum Outcome {
 }
 
 /// Runs such a step and waits until the helper answers, if there is one.
-async fn as_admin(app: &AppHandle, step: fn() -> anyhow::Result<()>) -> Result<Outcome> {
-    match tauri::async_runtime::spawn_blocking(step).await.map_err(|e| e.to_string())? {
+pub async fn as_admin(app: &AppHandle, step: impl FnOnce() -> anyhow::Result<()> + Send + 'static) -> anyhow::Result<Outcome> {
+    match tauri::async_runtime::spawn_blocking(step).await? {
         Ok(()) => {}
         Err(e) if e.is::<Denied>() => return Ok(Outcome::Denied),
-        Err(e) => return Err(text(e)),
+        Err(e) => return Err(e),
     }
     for _ in 0..60 {
         refresh(app).await;
@@ -94,22 +95,31 @@ async fn as_admin(app: &AppHandle, step: fn() -> anyhow::Result<()>) -> Result<O
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
-    Err("The helper did not start.".into())
+    anyhow::bail!("The helper did not start.")
 }
 
 #[tauri::command]
-pub async fn install_helper(app: AppHandle) -> Result<Outcome> {
-    as_admin(&app, helper::install).await
+pub async fn set_up(app: AppHandle) -> Result<Outcome> {
+    let result = services::set_up(&app).await.map_err(text);
+    refresh(&app).await;
+    result
 }
 
 #[tauri::command]
-pub async fn install_netbird(app: AppHandle) -> Result<Outcome> {
-    as_admin(&app, helper::install_client).await
+pub async fn use_service(app: AppHandle, provider: Provider, choice: Choice) -> Result<Outcome> {
+    let result = services::switch(&app, provider, choice).await.map_err(text);
+    refresh(&app).await;
+    result
+}
+
+#[tauri::command]
+pub async fn update_service(app: AppHandle) -> Result<Outcome> {
+    services::update(&app).await.map_err(text)
 }
 
 #[tauri::command]
 pub async fn restart_helper(app: AppHandle) -> Result<Outcome> {
-    as_admin(&app, helper::restart).await
+    as_admin(&app, helper::restart).await.map_err(text)
 }
 
 fn network(app: &AppHandle, id: &str) -> Result<NetworkView> {
@@ -162,13 +172,16 @@ impl From<anyhow::Error> for AddError {
 
 #[tauri::command]
 pub async fn add_network(app: AppHandle, network: NewNetwork) -> std::result::Result<Added, AddError> {
-    let NewNetwork { name, management_url, hue, setup_key } = network;
+    let NewNetwork { provider, name, management_url, hue, setup_key } = network;
     let management_url = validate_management_url(&management_url)?;
-    if let Err(e) = probe::check(Provider::Netbird, &management_url).await {
+    if let Err(e) = probe::check(provider, &management_url).await {
         eprintln!("{management_url}: {e:#}");
         return Err(AddError::Server);
     }
-    let add = Request::Add { provider: Provider::Netbird, name, management_url, hue: Some(hue) };
+    if services::ensure(&app, provider).await? == Outcome::Denied {
+        return Err(AddError::Other("Permission wasn’t given, so nothing was installed.".into()));
+    }
+    let add = Request::Add { provider, name, management_url, hue: Some(hue) };
     let Response::Network { network } = helper::call(add).await? else {
         return Err(AddError::Other("unexpected answer from the helper".into()));
     };
@@ -291,6 +304,7 @@ mod tests {
         let parse = |json: &str| serde_json::from_str::<Change>(json).map(|_| ());
         assert!(parse(r#"{"cmd":"disconnect","id":"a"}"#).is_ok());
         assert!(parse(r#"{"cmd":"remove","id":"a"}"#).is_err());
+        assert!(parse(r#"{"cmd":"use","provider":"netbird","choice":"off"}"#).is_err());
         assert!(parse(r#"{"cmd":"add","name":"a","management_url":"https://a.b"}"#).is_err());
         assert!(parse(r#"{"cmd":"connect","id":"a","setup_key":"x"}"#).is_err());
     }

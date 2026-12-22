@@ -11,11 +11,34 @@ use serde::{Deserialize, Serialize};
 pub const SYSTEM_ID: &str = "system";
 
 /// The kind of client behind a network. NetBird is the only one so far.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     #[default]
     Netbird,
+}
+
+/// Which copy of a client runs the networks of its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    /// The one the user installed. ZeroHub never changes it.
+    Installed,
+    /// The one that comes with ZeroHub.
+    Managed,
+    /// None, its networks stay off.
+    Off,
+}
+
+/// What carries the networks of one kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceState {
+    pub provider: Provider,
+    pub choice: Choice,
+    /// Of the copy the helper runs. None if it is missing.
+    pub version: Option<String>,
+    /// How many networks it can run.
+    pub capacity: u32,
 }
 
 /// The color a network owns everywhere in the interface.
@@ -131,6 +154,8 @@ pub struct Preferences {
     pub exit: Option<ExitChoice>,
     /// For a range several networks offer: the network that gets the traffic.
     pub winners: BTreeMap<IpNet, String>,
+    /// Missing until the user or the first setup chose one.
+    pub choices: BTreeMap<Provider, Choice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +322,7 @@ pub struct NextNetwork {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Overview {
     pub helper_version: String,
+    pub services: Vec<ServiceState>,
     pub networks: Vec<NetworkView>,
     pub overlaps: Vec<Overlap>,
     pub exit: Option<ExitChoice>,
@@ -356,6 +382,11 @@ pub enum Request {
     SetWinner {
         range: IpNet,
         id: String,
+    },
+    /// Changes what carries the networks of one kind. Restarts them.
+    Use {
+        provider: Provider,
+        choice: Choice,
     },
 }
 
@@ -451,6 +482,7 @@ mod tests {
     fn preferences_survive_json() {
         let mut p = Preferences::default();
         p.winners.insert("10.0.0.0/8".parse().unwrap(), "a".into());
+        p.choices.insert(Provider::Netbird, Choice::Installed);
         assert_eq!(serde_json::from_str::<Preferences>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
     }
 }

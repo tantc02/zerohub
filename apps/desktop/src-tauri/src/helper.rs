@@ -1,13 +1,11 @@
 //! Talks to the privileged helper, and installs it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use zerohub_core::ipc;
 use zerohub_core::model::{Fault, Overview, Request, Response};
-use zerohub_core::provider::netbird;
 
 /// Removing a network waits for its server, and logins wait for a browser code.
 const TIMEOUT: Duration = Duration::from_secs(90);
@@ -93,44 +91,16 @@ pub fn is_installed() -> bool {
     }
 }
 
-/// The NetBird build the helper runs.
-fn client() -> Result<PathBuf> {
+/// Where the NetBird that ZeroHub manages lives.
+pub fn managed_client() -> PathBuf {
     #[cfg(target_os = "macos")]
-    return Ok(CLIENT.into());
+    return CLIENT.into();
     #[cfg(windows)]
-    return sibling("netbird");
+    return std::env::current_exe().unwrap_or_default().with_file_name("netbird.exe");
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClientStatus {
-    #[default]
-    Ready,
-    Missing,
-    Outdated,
-}
-
-/// Looks at the client again only when its file changed, because that starts it.
-pub fn client_status() -> ClientStatus {
-    static SEEN: Mutex<Option<(SystemTime, ClientStatus)>> = Mutex::new(None);
-    if is_dev() {
-        return ClientStatus::Ready;
-    }
-    let found = client().ok().and_then(|path| Some((path.metadata().ok()?.modified().ok()?, path)));
-    let Some((changed, path)) = found else { return ClientStatus::Missing };
-    let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some((at, status)) = *seen
-        && at == changed
-    {
-        return status;
-    }
-    let mut command = std::process::Command::new(path);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-    let supported = command.arg("version").output().is_ok_and(|o| netbird::is_supported(&String::from_utf8_lossy(&o.stdout)));
-    let status = if supported { ClientStatus::Ready } else { ClientStatus::Outdated };
-    *seen = Some((changed, status));
-    status
+pub fn has_managed_client() -> bool {
+    is_dev() || managed_client().is_file()
 }
 
 /// A program that comes with the app.
@@ -152,15 +122,16 @@ impl std::fmt::Display for Denied {
 
 impl std::error::Error for Denied {}
 
-/// Asks for an administrator and installs the helper for the current user, together with the
-/// NetBird build, so that one prompt is enough. Blocks, as do the next two.
-pub fn install() -> Result<()> {
+/// Asks for an administrator and installs the helper for the current user, together with a
+/// NetBird, so that one prompt is enough. For `client` see the usage of the helper. Blocks, as
+/// do the next two.
+pub fn install(client: &str) -> Result<()> {
     // `current_owner` returns a user id or a SID, which need no quoting.
-    run_as_admin(&sibling("zerohub-helper")?, &["install", "--owner", &ipc::current_owner()?])
+    run_as_admin(&sibling("zerohub-helper")?, &["install", "--owner", &ipc::current_owner()?, "--client", client])
 }
 
-pub fn install_client() -> Result<()> {
-    run_as_admin(&sibling("zerohub-helper")?, &["install-client"])
+pub fn install_client(client: &str) -> Result<()> {
+    run_as_admin(&sibling("zerohub-helper")?, &["install-client", client])
 }
 
 /// Uses the installed copy, which only administrators can change.

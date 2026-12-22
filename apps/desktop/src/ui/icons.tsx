@@ -20,6 +20,7 @@ export const RoutesIcon = () => (
   </Line>
 );
 export const ActivityIcon = () => <Line><path d="M1.5 8.5h3L6.5 3l3 10 2-4.5h3" /></Line>;
+export const ServicesIcon = () => <Line><path d="M8 1.8l6 3-6 3-6-3ZM2 8l6 3 6-3M2 11.2l6 3 6-3" /></Line>;
 export const SettingsIcon = () => (
   <Line>
     <path d="M2 4.5h6M12 4.5h2M2 11.5h2M8 11.5h6" />
@@ -65,9 +66,25 @@ export const CheckIcon = () => (
     <path d="M6.8 11.3l2.9 2.9 5.5-6" stroke="var(--inktx)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
-export const RingIcon = ({ bad }: { bad: boolean }) => (
-  <svg role="img" aria-label="Not done" width="22" height="22" viewBox="0 0 22 22" fill="none" style={{ flex: "none" }}>
-    <circle cx="11" cy="11" r="9.2" stroke={bad ? "var(--danger)" : "var(--tx3)"} strokeWidth="1.6" />
+export const SpinIcon = () => (
+  <svg className="spin" role="img" aria-label="Working" width="22" height="22" viewBox="0 0 34 34" fill="none" strokeWidth="4" strokeLinecap="round" style={{ flex: "none" }}>
+    <circle cx="17" cy="17" r="14" stroke="var(--fill2)" />
+    <path d="M17 3a14 14 0 0 1 14 14" stroke="currentColor" />
+  </svg>
+);
+export const ShieldIcon = () => (
+  <svg aria-hidden width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6 1l4.2 1.5v3.2c0 2.5-1.7 4.3-4.2 5.3C3.5 10 1.8 8.2 1.8 5.7V2.5ZM4.2 6l1.3 1.3L8 4.8" />
+  </svg>
+);
+export const BackIcon = () => (
+  <svg aria-hidden width="9" height="14" viewBox="0 0 9 14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M7 2L2 7l5 5" />
+  </svg>
+);
+export const TickIcon = () => (
+  <svg aria-hidden width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 6.5l2.7 2.7L10 3" />
   </svg>
 );
 export const DeviceIcon = ({ label }: { label: string }) => (

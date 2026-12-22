@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use windows_service::service::{
     ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept, ServiceErrorControl,
     ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState,
@@ -22,7 +22,8 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use zerohub_core::ipc::validate_sid;
-use zerohub_core::provider::{Binary, Paths};
+use zerohub_core::model::Choice;
+use zerohub_core::provider::Paths;
 
 const SERVICE: &str = "ZeroHubHelper";
 
@@ -71,13 +72,31 @@ pub fn prepare() -> Result<()> {
 }
 
 /// Our patched build, installed next to the helper with `wintun.dll`.
-pub fn client_binary() -> Result<Binary> {
+pub fn managed_client() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().context("the helper has no directory")?;
     for file in ["netbird.exe", "wintun.dll"] {
         ensure!(dir.join(file).is_file(), "{} is missing", dir.join(file).display());
     }
-    Ok(Binary { path: dir.join("netbird.exe"), bundled: true })
+    Ok(dir.join("netbird.exe"))
+}
+
+pub fn client_file(choice: Choice) -> Option<PathBuf> {
+    if choice == Choice::Managed { managed_client().ok() } else { None }
+}
+
+pub fn ready_client(choice: Choice) -> Option<PathBuf> {
+    client_file(choice)
+}
+
+/// See `capacity` in the core: it could not run next to the user's own.
+pub fn installed_client() -> Result<PathBuf> {
+    bail!("On Windows, ZeroHub runs its own copy of NetBird only")
+}
+
+/// The files belong to the installer, which removes them together with the app.
+pub fn remove_client(_: Choice) -> Result<()> {
+    Ok(())
 }
 
 pub fn hostname() -> String {
@@ -145,9 +164,9 @@ impl Drop for PipeSecurity {
 }
 
 /// Registers this executable, so it must already be where only administrators can write.
-pub fn install(owner: &str) -> Result<()> {
+pub fn install(owner: &str, _: Option<Choice>) -> Result<()> {
     validate_sid(owner)?;
-    client_binary()?;
+    managed_client()?;
     let exe = std::env::current_exe()?;
     let programs = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
     ensure!(exe.starts_with(&programs), "the helper must be installed under {}", programs.display());
@@ -182,8 +201,8 @@ pub fn install(owner: &str) -> Result<()> {
 }
 
 /// The installer puts the client next to the helper, there is no other source for it.
-pub fn install_client() -> Result<()> {
-    client_binary().map(drop)
+pub fn install_client(_: Option<Choice>) -> Result<()> {
+    managed_client().map(drop)
 }
 
 pub fn restart() -> Result<()> {

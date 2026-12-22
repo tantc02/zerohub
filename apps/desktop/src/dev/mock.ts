@@ -1,8 +1,8 @@
 // Made-up data for working on the interface in a browser: `pnpm dev`, then for example
 // http://127.0.0.1:5317/?platform=windows&theme=dark&count=15&window=tray
-// sample=errors|helper, setup=need|denied|old. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
+// sample=errors|helper, setup=found|fresh|denied|old, netbird=official|own|old|ancient|managed|update|none|off|full. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
 import type { Backend } from "../lib/api";
-import type { AddError, Change, Hue, Network, Outcome, Snapshot } from "../lib/types";
+import type { AddError, Change, Hue, Network, Outcome, Service, Snapshot } from "../lib/types";
 
 const NAMES: [string, Hue][] = [
   ["Production", "blue"], ["Home", "orange"], ["Staging", "teal"], ["Client A", "pink"], ["Warehouse", "purple"], ["Clinic", "green"],
@@ -34,18 +34,37 @@ function network(i: number): Network {
   };
 }
 
+function netbird(mac: boolean, kind: string): Service {
+  const own = { official: true, version: "0.84.1", location: mac ? "/usr/local/bin/netbird" : "C:\\Program Files\\NetBird", usable: true };
+  const base: Service = {
+    provider: "netbird", choice: "installed", version: "0.84.1", capacity: 2, own, latest: "0.84.1",
+    managed_location: mac ? "/Library/PrivilegedHelperTools/dev.zerohub.netbird" : "C:\\Program Files\\ZeroHub\\netbird.exe",
+  };
+  const managed = { choice: "managed", capacity: 32 } as const;
+  switch (kind) {
+    case "own": return { ...base, own: { ...own, official: false, location: "/opt/homebrew/bin/netbird" } };
+    case "old": return { ...base, version: "0.60.4", own: { ...own, version: "0.60.4" } };
+    case "ancient": return { ...base, ...managed, own: { ...own, version: "0.28.4", usable: false } };
+    case "managed": return { ...base, ...managed };
+    case "update": return { ...base, ...managed, version: "0.83.0" };
+    case "none": return { ...base, choice: "off", version: null, own: null };
+    case "off": return { ...base, choice: "off", version: null };
+    default: return base;
+  }
+}
+
 export function mock(): Backend {
   const listeners = new Set<(s: Snapshot) => void>();
   const networks = Array.from({ length: Number(query.get("count") ?? 5) }, (_, i) => network(i));
   let snap: Snapshot = {
-    platform: query.get("platform") === "windows" ? "windows" : "macos", version: "0.1.0", helper: "ready", client: "ready", launch_at_login: false,
-    reduce_transparency: false, importable: 2,
+    platform: query.get("platform") === "windows" ? "windows" : "macos", version: "0.1.0", helper: "ready", services: [netbird(query.get("platform") !== "windows", query.get("netbird") ?? "official")], launch_at_login: false,
+    reduce_transparency: false, importable: ["Office", "Personal"],
     settings: {
       theme: (query.get("theme") as "dark") ?? "light", material: (query.get("material") as "solid") ?? "regular", density: "comfortable",
       refraction: true, tray: true, notify: true,
     },
     overview: {
-      helper_version: "0.1.0", networks, exit: null, next: { interface: `utun${101 + networks.length}`, wg_port: 51821 + networks.length },
+      helper_version: "0.1.0", networks, exit: null, next: query.get("netbird") === "full" ? null : { interface: `utun${101 + networks.length}`, wg_port: 51821 + networks.length },
       overlaps: networks.length > 2 ? [{ range: "10.20.0.0/16", networks: ["n0", "n2"], winner: "n0", can_choose: true }] : [],
       events: networks.length ? [
         { at: Date.now(), network: "n3", message: "Sign-in expired. Sign in again to reconnect." },
@@ -55,7 +74,7 @@ export function mock(): Backend {
     },
   };
   const setup = query.get("setup");
-  if (setup) snap = { ...snap, helper: setup === "old" ? "outdated" : "missing", client: setup === "need" ? "missing" : setup === "old" ? "outdated" : "ready", overview: { ...snap.overview, networks: [], overlaps: [] } };
+  if (setup) snap = { ...snap, helper: setup === "old" ? "outdated" : "missing", services: snap.services.map((s) => ({ ...s, choice: null, version: null, own: setup === "fresh" ? null : s.own })), overview: { ...snap.overview, networks: [], overlaps: [] } };
   if (query.get("sample") === "helper") {
     const off = snap.overview.networks.map((n) => ({ ...n, state: "off" as const, wanted: false, address: null, peers: [], login_url: null }));
     snap = { ...snap, helper: "stopped", overview: { ...snap.overview, networks: off, overlaps: [] } };
@@ -119,8 +138,9 @@ export function mock(): Backend {
     removeNetwork: async (id) => update({ overview: { ...snap.overview, networks: snap.overview.networks.filter((n) => n.id !== id) } }),
     copyAddress: nothing,
     copyDetails: nothing,
-    installHelper: () => admin({ helper: "ready", client: "ready" }),
-    installNetbird: () => admin({ client: "ready" }),
+    setUp: () => admin({ helper: "ready", services: snap.services.map((s) => ({ ...s, choice: s.own ? "installed" : "managed", version: s.latest })) }),
+    useService: (_, choice) => admin({ services: snap.services.map((s) => ({ ...s, choice, version: choice === "off" ? null : choice === "installed" ? s.own!.version : s.latest })) }),
+    updateService: () => admin({ services: snap.services.map((s) => ({ ...s, version: s.latest })) }),
     restartHelper: () => admin({ helper: "ready" }),
     openConsole: nothing,
     setSettings: async (settings) => update({ settings }),

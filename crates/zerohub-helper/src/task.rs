@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep, timeout};
 use zerohub_core::arbiter::Offer;
 use zerohub_core::dns::{DnsPlan, resolver_address};
 use zerohub_core::model::{DnsRule, Fault, Network, NetworkView, Peer, Problem, State};
-use zerohub_core::provider::{Endpoint, Engine, LaunchSpec, LoginOutcome, Mode, Session, Snapshot, engine};
+use zerohub_core::provider::{Binary, Endpoint, Engine, LaunchSpec, LoginOutcome, Mode, Session, Snapshot, engine};
 
 use crate::hostdns;
 use crate::manager::Shared;
@@ -84,7 +84,7 @@ pub fn spawn(shared: Arc<Shared>, net: Network, wanted: bool) -> mpsc::Sender<Or
     let (tx, rx) = mpsc::channel(16);
     let engine = engine(net.provider);
     let mut task = Task {
-        spec: engine.launch_spec(&net, &shared.cfg.binary, &shared.cfg.paths, shared.cfg.mode),
+        spec: engine.launch_spec(&net, &Binary::default(), &shared.cfg.paths, shared.cfg.mode),
         engine,
         shared,
         net,
@@ -261,6 +261,11 @@ impl Task {
             return Ok(session.clone());
         }
         self.kill().await;
+        // Looked up for every start: the user may have updated their copy.
+        let shared = self.shared.clone();
+        let provider = self.net.provider;
+        let binary = tokio::task::spawn_blocking(move || shared.binary(provider)).await??;
+        self.spec = self.engine.launch_spec(&self.net, &binary, &self.shared.cfg.paths, self.shared.cfg.mode);
         self.engine.prepare(&self.net, &self.spec.state_dir)?;
         if let Endpoint::Socket(path) = &self.spec.endpoint {
             std::fs::create_dir_all(path.parent().expect("a socket has a directory"))?;
@@ -270,7 +275,7 @@ impl Task {
             }
         }
         let output = std::fs::File::create(self.spec.state_dir.join("daemon.out"))?;
-        let program = &self.shared.cfg.binary.path;
+        let program = &binary.path;
         let mut cmd = Command::new(program);
         cmd.args(&self.spec.args).env_clear();
         for name in ["PATH", "SystemRoot", "SystemDrive", "windir", "ProgramData", "TEMP", "TMP"] {

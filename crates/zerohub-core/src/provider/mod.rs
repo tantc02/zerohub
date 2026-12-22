@@ -13,7 +13,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use ipnet::IpNet;
 
-use crate::model::{Network, Peer, Provider, Route, State};
+use crate::model::{Choice, Network, Peer, Provider, Route, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -24,7 +24,7 @@ pub enum Mode {
 }
 
 /// The program that runs a network.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Binary {
     pub path: PathBuf,
     /// Shipped with ZeroHub and carrying the patches in `patches/`.
@@ -85,8 +85,8 @@ pub struct Snapshot {
 /// How one kind of client is started.
 #[async_trait]
 pub trait Engine: Send + Sync {
-    /// How many networks of this kind can run next to each other with `binary`.
-    fn capacity(&self, binary: Option<&Binary>) -> u32;
+    /// How many networks of this kind can run next to each other.
+    fn capacity(&self, choice: Choice) -> u32;
     fn interface_name(&self, slot: u32) -> String;
     fn launch_spec(&self, net: &Network, binary: &Binary, paths: &Paths, mode: Mode) -> LaunchSpec;
     /// Creates the files the client needs before its first start.

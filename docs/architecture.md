@@ -3,15 +3,15 @@
 ## Why several daemons
 
 A NetBird daemon holds one connection; profiles only switch between networks
-([netbird#446](https://github.com/netbirdio/netbird/issues/446)). ZeroHub runs one lightly
-patched daemon per network and does the parts they cannot do alone: keep them apart, decide who
+([netbird#446](https://github.com/netbirdio/netbird/issues/446)). ZeroHub runs one
+daemon per network and does the parts they cannot do alone: keep them apart, decide who
 gets a contested route, and write DNS.
 
 | Shared by default | How ZeroHub separates it |
 |---|---|
 | Socket, state, logs | `--daemon-addr`, `NB_STATE_DIR`, `NB_RUNTIME_DIR`, `--log-file` per network |
 | Interface, WireGuard port | `utun101…` or `zerohub1…`, and a free UDP port |
-| Host routes (macOS) | A daemon removes every route with its flag on connect. The included build runs without a flag and removes nothing: `patches/netbird/0002` |
+| Host routes (macOS) | A daemon removes every route with its flag on connect. The user's own NetBird has three flags, so two networks fit next to it. The included build runs without a flag and removes nothing: `patches/netbird/0002` |
 | Scoped default route (macOS) | Not installed, `NB_USE_LEGACY_ROUTING` |
 | DNS | Off in the daemons. The helper writes one `scutil` key or set of NRPT rules per network |
 | SSH config | `NB_DISABLE_SSH_CONFIG` |
@@ -31,6 +31,21 @@ web view ── Tauri ──  LaunchDaemon (root)          ── gRPC over a so
 - **Helper.** Supervises the daemons and is the only place that stores networks. Answers one JSON
   line per connection, see `Request` in `crates/zerohub-core/src/model.rs`.
 
+## Services
+
+A service is the client that runs the networks of one kind. The helper stores one choice for each:
+
+| Choice | Runs | Networks |
+|---|---|---|
+| `installed` | A checked copy of the NetBird the user installed, 0.60 or newer | 2 on macOS, not on Windows |
+| `managed` | The build that comes with ZeroHub | 32 |
+| `off` | Nothing | |
+
+The first setup takes the user's NetBird if it can, and installs nothing then. Changing the choice
+stops the networks of that kind, moves them to free slots and starts them again without a new
+login. `Services` in the app never changes the user's own files. [security.md](security.md)
+explains which copies are accepted.
+
 ## Code
 
 | Module | Purpose |
@@ -40,11 +55,14 @@ web view ── Tauri ──  LaunchDaemon (root)          ── gRPC over a so
 | `core/arbiter.rs` | Which network gets which route, domain and exit node. No I/O |
 | `core/dns.rs` | Which domains go to which server |
 | `helper/manager.rs` | Handles requests |
+| `core/provider/netbird/installed.rs` | Finds the user's NetBird, checks signature and version |
+| `helper/clients.rs` | Which copy runs, and whether it is in place |
 | `helper/task.rs` | One per network: start, log in, follow, restart |
 | `helper/board.rs` | What the interface sees, and recent events |
 | `helper/platform` | Service, permissions and DNS of each system |
 | `desktop/src-tauri/state.rs` | The snapshot and its loop |
 | `desktop/src-tauri/helper.rs` | Talks to the helper, and the steps that need an administrator |
+| `desktop/src-tauri/services.rs` | What Services shows, setup and switching |
 | `desktop/src-tauri/probe.rs` | Checks the address of a new network |
 | `desktop/src-tauri/window.rs`, `tray.rs` | Windows, native materials, tray |
 
@@ -82,6 +100,6 @@ are not applied.
 ## Adding a provider
 
 Add a variant to `Provider`, implement `Engine` and `Session`, and return it from
-`provider::engine`. Then add it to `PROVIDERS` in the Add network
-dialog, which shows a choice from the second one on, and to `probe.rs`. See [providers.md](providers.md) for
+`provider::engine`. Then add it to `services.rs` and `clients.rs`,
+to `NAMES` in `lib/services.ts`, and to `probe.rs`. See [providers.md](providers.md) for
 what is known about the next ones.

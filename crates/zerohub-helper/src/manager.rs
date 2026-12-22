@@ -7,20 +7,23 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use ipnet::IpNet;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use zerohub_core::model::{
-    ExitChoice, Fault, Hue, Network, NextNetwork, Options, Overview, Provider, Request, Response, SYSTEM_ID, State,
+    Choice, ExitChoice, Fault, Hue, Network, NextNetwork, Options, Overview, Provider, Request, Response, SYSTEM_ID, ServiceState, State,
     validate_management_url, validate_name,
 };
 use zerohub_core::provider::{Binary, Mode, Paths, engine};
 
 use crate::board::Board;
+use crate::clients::Clients;
 use crate::hostdns;
 use crate::store::{Store, new_id};
 use crate::system;
 use crate::task::{self, Order};
 
+const OFF: &str = "NetBird is turned off. Choose one in Services first.";
+
 pub struct Config {
     pub paths: Paths,
-    pub binary: Binary,
+    pub clients: Clients,
     pub mode: Mode,
     pub hostname: String,
 }
@@ -35,6 +38,20 @@ impl Shared {
     pub fn board(&self) -> MutexGuard<'_, Board> {
         self.board.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    pub fn choice(&self, provider: Provider) -> Choice {
+        let chosen = self.board().preferences.choices.get(&provider).copied();
+        chosen.unwrap_or_else(|| self.cfg.clients.default_choice())
+    }
+
+    /// The program for a network of this kind. Can take a moment.
+    pub fn binary(&self, provider: Provider) -> Result<Binary> {
+        self.cfg.clients.binary(self.choice(provider))
+    }
+
+    fn capacity(&self, provider: Provider) -> u32 {
+        engine(provider).capacity(self.choice(provider))
+    }
 }
 
 struct Inner {
@@ -46,6 +63,8 @@ pub struct Manager {
     shared: Arc<Shared>,
     /// Held while the list changes, not while a network connects.
     inner: Mutex<Inner>,
+    /// Held while networks move to another client, and while the list changes.
+    switching: Mutex<()>,
 }
 
 impl Manager {
@@ -66,7 +85,7 @@ impl Manager {
             let wanted = net.enabled && net.options.auto_connect;
             tasks.insert(net.id.clone(), task::spawn(shared.clone(), net.clone(), wanted));
         }
-        Ok(Arc::new(Self { shared, inner: Mutex::new(Inner { store, tasks }) }))
+        Ok(Arc::new(Self { shared, inner: Mutex::new(Inner { store, tasks }), switching: Mutex::default() }))
     }
 
     pub async fn handle(&self, request: Request) -> Response {
@@ -83,6 +102,8 @@ impl Manager {
                 return self.view(&id);
             }
             Request::Connect { id, setup_key } => {
+                let provider = self.inner.lock().await.store.get(&id)?.provider;
+                ensure!(self.shared.choice(provider) != Choice::Off, OFF);
                 self.set_enabled(&id, true).await?;
                 self.order(&id, |reply| Order::Connect { setup_key, reply }).await?;
                 return self.view(&id);
@@ -100,6 +121,7 @@ impl Manager {
             Request::SetRoute { id, route, enabled } => self.set_route(&id, route, enabled).await?,
             Request::SetExit { exit } => self.set_exit(exit).await?,
             Request::SetWinner { range, id } => self.set_winner(range, id).await?,
+            Request::Use { provider, choice } => self.use_client(provider, choice).await?,
         }
         Ok(Response::Done)
     }
@@ -112,11 +134,16 @@ impl Manager {
     async fn overview(&self) -> Overview {
         let inner = self.inner.lock().await;
         let next = self.next(&inner.store, Provider::default());
+        let provider = Provider::Netbird;
+        let choice = self.shared.choice(provider);
+        let version = self.shared.cfg.clients.version(choice);
+        let services = vec![ServiceState { provider, choice, version, capacity: self.shared.capacity(provider) }];
         let board = self.shared.board();
         // In the order they were added; the installed client goes last.
         let managed = inner.store.data.networks.iter().filter_map(|n| board.views.get(&n.id));
         Overview {
             helper_version: env!("CARGO_PKG_VERSION").into(),
+            services,
             networks: managed.chain(board.views.get(SYSTEM_ID)).cloned().collect(),
             overlaps: board.arbiter.overlaps(&board.preferences),
             exit: board.preferences.exit.clone(),
@@ -127,17 +154,17 @@ impl Manager {
 
     fn next(&self, store: &Store, provider: Provider) -> Option<NextNetwork> {
         let engine = engine(provider);
-        let slot = store.free_slot(engine.capacity(Some(&self.shared.cfg.binary)))?;
+        let slot = store.free_slot(self.shared.capacity(provider))?;
         Some(NextNetwork { interface: engine.interface_name(slot), wg_port: store.free_port()? })
     }
 
     async fn add(&self, provider: Provider, name: &str, url: &str, hue: Option<Hue>) -> Result<String> {
         validate_name(name)?;
         let management_url = validate_management_url(url)?;
+        let _only = self.switching.lock().await;
         let mut inner = self.inner.lock().await;
-        let capacity = engine(provider).capacity(Some(&self.shared.cfg.binary));
-        let Some(slot) = inner.store.free_slot(capacity) else {
-            bail!("At most {capacity} networks can run with this version of the client");
+        let Some(slot) = inner.store.free_slot(self.shared.capacity(provider)) else {
+            bail!(self.full(provider));
         };
         let used: Vec<Hue> = inner.store.data.networks.iter().map(|n| n.hue).collect();
         let net = Network {
@@ -163,6 +190,7 @@ impl Manager {
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
+        let _only = self.switching.lock().await;
         let task = {
             let mut inner = self.inner.lock().await;
             inner.store.get(id)?;
@@ -225,8 +253,12 @@ impl Manager {
     async fn connect_all(&self, auto_only: bool) -> Result<()> {
         let mut inner = self.inner.lock().await;
         let mut ids = vec![];
+        let shared = &self.shared;
         let paths = &self.shared.cfg.paths;
-        let starts = |n: &Network| !auto_only || (n.options.auto_connect && paths.signed_in(&n.id).exists());
+        let starts = |n: &Network| {
+            shared.choice(n.provider) != Choice::Off
+                && (!auto_only || (n.options.auto_connect && paths.signed_in(&n.id).exists()))
+        };
         for net in inner.store.data.networks.iter_mut().filter(|n| starts(n)) {
             net.enabled = true;
             ids.push(net.id.clone());
@@ -311,6 +343,73 @@ impl Manager {
             p.winners.insert(range, id);
         })
         .await
+    }
+
+    fn full(&self, provider: Provider) -> String {
+        match (self.shared.choice(provider), self.shared.capacity(provider)) {
+            (Choice::Off, _) => OFF.into(),
+            (Choice::Installed, n) => {
+                format!("Your own NetBird can run {n} networks in ZeroHub. For more, choose the copy managed by ZeroHub in Services.")
+            }
+            (Choice::Managed, n) => format!("At most {n} networks can run at once."),
+        }
+    }
+
+    async fn use_client(&self, provider: Provider, choice: Choice) -> Result<()> {
+        let _only = self.switching.lock().await;
+        let before = self.shared.choice(provider);
+        // Nothing changes unless the new one is in place.
+        if choice != Choice::Off {
+            let shared = self.shared.clone();
+            tokio::task::spawn_blocking(move || shared.cfg.clients.binary(choice)).await??;
+        }
+        let capacity = engine(provider).capacity(choice);
+        let mut moving = vec![];
+        {
+            let mut inner = self.inner.lock().await;
+            let ids: Vec<String> = inner.store.data.networks.iter().filter(|n| n.provider == provider).map(|n| n.id.clone()).collect();
+            if choice != Choice::Off && ids.len() > capacity as usize {
+                bail!("Your own NetBird can run {capacity} networks in ZeroHub, and you have {}.", ids.len());
+            }
+            if choice != before {
+                for id in ids {
+                    // Missing if it is being removed at this moment.
+                    moving.extend(inner.tasks.remove(&id).map(|task| (id, task)));
+                }
+            }
+        }
+        // Not under the lock: a server can take a while to answer, and the interface keeps asking.
+        let mut waits = vec![];
+        for (_, task) in &moving {
+            let (reply, rx) = oneshot::channel();
+            if task.send(Order::Stop { forget: false, reply }).await.is_ok() {
+                waits.push(rx);
+            }
+        }
+        for rx in waits {
+            let _ = rx.await;
+        }
+        let mut inner = self.inner.lock().await;
+        let Inner { store, tasks } = &mut *inner;
+        store.data.preferences.choices.insert(provider, choice);
+        if choice == Choice::Off {
+            store.data.networks.iter_mut().filter(|n| n.provider == provider).for_each(|n| n.enabled = false);
+        } else {
+            store.fit_slots(provider, capacity);
+        }
+        let saved = store.save();
+        self.shared.board().preferences = store.data.preferences.clone();
+        for (id, _) in moving {
+            let Ok(net) = store.get(&id) else { continue };
+            // Not one that waits for a sign-in: that is up to the user.
+            let wanted = net.enabled && self.shared.cfg.paths.signed_in(&id).exists();
+            tasks.insert(id, task::spawn(self.shared.clone(), net.clone(), wanted));
+        }
+        saved?;
+        if choice != before {
+            self.shared.cfg.clients.forget(before)?;
+        }
+        Ok(())
     }
 
     async fn set_preferences(&self, change: impl FnOnce(&mut zerohub_core::model::Preferences)) -> Result<()> {

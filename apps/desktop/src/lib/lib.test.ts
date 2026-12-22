@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { connection, host, rate } from "./format";
 import { firstFreeHue, offeredHues } from "./hues";
+import { canUpdate, newer, older, source } from "./services";
+import type { Service } from "./types";
 import { beamCenter, beamPath, DEVICE_HEIGHT, HEAD_HEIGHT, layout, minListHeight } from "./layout";
 
 describe("layout", () => {
@@ -61,5 +63,31 @@ describe("hues", () => {
     const six = offeredHues([]).map((hue) => ({ hue }));
     expect(offeredHues(six)[0]).toBe("green");
     expect(offeredHues(six)).toHaveLength(6);
+  });
+});
+
+describe("services", () => {
+  const own = { official: true, version: "0.84.1", location: "/x", usable: true };
+  const service: Service = { provider: "netbird", choice: "installed", version: "0.84.1", capacity: 2, own, latest: "0.85.2", managed_location: "/y" };
+
+  it("compares versions by number", () => {
+    expect(older("0.9.9", "0.10.0")).toBe(true);
+    expect(older("0.85.2", "0.85.2")).toBe(false);
+    expect(older("1.0", "0.85.2")).toBe(false);
+    expect(older("development", "0.85.2")).toBe(false);
+  });
+
+  it("names the source of the copy in use", () => {
+    expect(source(service)).toBe("official");
+    expect(source({ ...service, own: { ...own, official: false } })).toBe("own");
+    expect(source({ ...service, choice: "managed" })).toBe("managed");
+    expect(source({ ...service, choice: "off", version: null })).toBe("official");
+    expect(source({ ...service, choice: "off", version: null, own: null })).toBeUndefined();
+  });
+
+  it("only a managed copy is updated by ZeroHub", () => {
+    expect(canUpdate(service)).toBe(false);
+    expect(newer(service)).toContain("0.85.2");
+    expect(canUpdate({ ...service, choice: "managed" })).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { Tabs } from "radix-ui";
 import { connection, destination, host, ip, isExit, online, rate } from "../lib/format";
+import { source } from "../lib/services";
 import type { Network as Net, Options } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Dot, hueStyle, SettingRow, Switch, Tip } from "../ui/controls";
@@ -78,13 +79,15 @@ function ProblemCard({ network: n }: { network: Net }) {
 }
 
 export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean }) {
-  const { api, run, remove, halted } = useApp();
+  const { api, snap, run, remove, halted } = useApp();
+  const service = snap.services.find((s) => s.provider === n.provider);
+  const from = service && source(service);
   const on = n.state === "connected";
   const routes = n.routes.filter((r) => !isExit(r));
   return (
     <div className="page" style={{ gap: 18, ...hueStyle(n.hue) }}>
       <div className="card facts">
-        <Fact name="Provider" value="NetBird" />
+        <Fact name="Service" value={{ official: "NetBird, official", own: "NetBird, installed by you", managed: "NetBird, managed by ZeroHub" }[from ?? "managed"]} />
         <Fact name="Address" value={ip(on ? n.address : null)} />
         <Fact name="Interface" value={n.interface ?? "–"} />
         <Fact name="WireGuard port" value={n.wg_port?.toString() ?? "–"} />

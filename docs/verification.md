@@ -24,13 +24,18 @@ administrator, userspace network. "Real" means interfaces, routes and DNS of the
 | Turning off or removing a network that waits for a silent server | | Pass, within 2 s plus 10 s if it was connected |
 | A rejected setup key, a website or a dead address instead of a server | | Pass |
 | A server with an untrusted certificate is refused | | Pass |
+| The user's own NetBird, two networks, 0.54, 0.55, 0.59, 0.60 and 0.85.2 | | Pass. 0.52 and 0.53 fail to log in |
+| Switching to the managed copy and back restarts the networks without a new login | | Pass, 3 s |
+| A third network, or going back with three, is refused with the user's own NetBird | | Pass, running networks stay up |
+| Turning NetBird off, also across a restart of the helper | | Pass |
 
 The real tests used an earlier helper with the stock NetBird client.
 
 The app was run on macOS against the lab: overview, routes, network page, settings, sign-in and
 cancel, a wrong address and a rejected setup key in the Add dialog, a stopped service and its
-restart, rename, a stopped helper, removal, tray panel, quit and disconnect. The Windows look, the
-first setup and every number of networks from 0 to 15 were checked in a browser with made-up data.
+restart, rename, a stopped helper, removal, Services with the real NetBird of the Mac and switching to
+the managed copy, tray panel, quit and disconnect. The Windows look, the
+first setup, Services and every number of networks from 0 to 15 were checked in a browser with made-up data.
 
 ## Not tested yet
 
@@ -40,6 +45,8 @@ first setup and every number of networks from 0 to 15 were checked in a browser 
 - Adding a server on the internet from the app: here a firewall held the connection of the test
   program. TLS was tested with a local server.
 - The included client as administrator, and more than two networks.
+- Copying the user's NetBird as administrator, and the prompts of Services. Only the signature check
+  itself was tried. The lab used the same program for both copies.
 - Sleep and wake, changing Wi-Fi, restarting the computer, removing the helper.
 - Intel Macs, and macOS before 27. Older versions use another window material.
 - The orange dot of the tray icon on a dark menu bar, after its last fix.

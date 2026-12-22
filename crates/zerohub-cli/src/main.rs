@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use zerohub_core::ipc::{HELPER_ADDR, call};
-use zerohub_core::model::{ExitChoice, Link, NetworkView, Options, Overview, Provider, Request, Response, State};
+use zerohub_core::model::{Choice, ExitChoice, Link, NetworkView, Options, Overview, Provider, Request, Response, State};
 
 const USAGE: &str = "\
 usage: zerohub list
@@ -14,6 +14,7 @@ usage: zerohub list
        zerohub prefer <name> <range>      send an overlapping range through this network
        zerohub exit <name> <route-id>     send internet traffic through an exit node
        zerohub exit none
+       zerohub use installed|managed|off  which NetBird runs the networks
        zerohub status --json
        zerohub log
        zerohub rename <name> <new-name>   changes the name in ZeroHub only
@@ -82,6 +83,15 @@ async fn main() -> Result<()> {
                 let all: Vec<_> = o.networks.iter().map(|id| name(id)).collect();
                 println!("overlap: {} in {}, used by {}", o.range, all.join(" and "), name(&o.winner));
             }
+        }
+        ["use", which] => {
+            let choice = match which {
+                "installed" => Choice::Installed,
+                "managed" => Choice::Managed,
+                "off" => Choice::Off,
+                _ => bail!("{USAGE}"),
+            };
+            client.call(Request::Use { provider: Provider::Netbird, choice }).await?;
         }
         ["status", "--json"] => println!("{}", serde_json::to_string_pretty(&client.overview().await?)?),
         ["log"] => {

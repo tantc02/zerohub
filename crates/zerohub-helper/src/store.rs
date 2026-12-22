@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use zerohub_core::ipc::write_private;
-use zerohub_core::model::{Network, Preferences};
+use zerohub_core::model::{Network, Preferences, Provider};
 
 /// The first port tried for a new network. An installed NetBird uses the one before it.
 const FIRST_PORT: u16 = 51821;
@@ -61,6 +61,14 @@ impl Store {
         (1..=capacity).find(|slot| self.data.networks.iter().all(|n| n.slot != *slot))
     }
 
+    /// Moves networks whose slot is beyond `capacity` to free ones. The caller made sure they fit.
+    pub fn fit_slots(&mut self, provider: Provider, capacity: u32) {
+        while let Some(at) = self.data.networks.iter().position(|n| n.provider == provider && n.slot > capacity) {
+            let Some(slot) = self.free_slot(capacity) else { return };
+            self.data.networks[at].slot = slot;
+        }
+    }
+
     pub fn free_port(&self) -> Option<u16> {
         (FIRST_PORT..=u16::MAX)
             .filter(|port| self.data.networks.iter().all(|n| n.wg_port != *port))
@@ -87,9 +95,12 @@ mod tests {
         let file = dir.join("networks.json");
         let list = r#"[{"id":"2b7e6a05ee5c","name":"A","management_url":"https://a.b","slot":1,"wg_port":60000,"client_routes":true,"enabled":true}]"#;
         std::fs::write(&file, list).unwrap();
-        let store = Store::open(&dir).unwrap();
+        let mut store = Store::open(&dir).unwrap();
         assert_eq!(store.free_slot(2), Some(2));
         assert_eq!(store.free_slot(1), None);
+        store.data.networks[0].slot = 7;
+        store.fit_slots(Provider::Netbird, 2);
+        assert_eq!(store.data.networks[0].slot, 1);
         store.save().unwrap();
         assert_eq!(Store::open(&dir).unwrap().data.networks.len(), 1);
         std::fs::write(&file, list.replace("2b7e6a05ee5c", "../../../etc")).unwrap();

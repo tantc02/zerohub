@@ -1,4 +1,4 @@
-import type { Change, NewNetwork, Outcome, Settings, Snapshot } from "./types";
+import type { Change, Choice, NewNetwork, Outcome, Service, Settings, Snapshot } from "./types";
 
 export interface Backend {
   label: "main" | "tray";
@@ -15,8 +15,11 @@ export interface Backend {
   removeNetwork(id: string): Promise<void>;
   copyAddress(id: string): Promise<void>;
   copyDetails(id: string): Promise<void>;
-  installHelper(): Promise<Outcome>;
-  installNetbird(): Promise<Outcome>;
+  /** The first setup: the helper, and a client if one is missing. */
+  setUp(): Promise<Outcome>;
+  /** Changes what runs the networks of a kind, and restarts them. */
+  useService(provider: Service["provider"], choice: Choice): Promise<Outcome>;
+  updateService(): Promise<Outcome>;
   restartHelper(): Promise<Outcome>;
   openConsole(id: string): Promise<void>;
   setSettings(settings: Settings): Promise<void>;
@@ -45,8 +48,9 @@ async function tauri(): Promise<Backend> {
     removeNetwork: (id) => invoke("remove_network", { id }),
     copyAddress: (id) => invoke("copy_address", { id }),
     copyDetails: (id) => invoke("copy_details", { id }),
-    installHelper: () => invoke("install_helper"),
-    installNetbird: () => invoke("install_netbird"),
+    setUp: () => invoke("set_up"),
+    useService: (provider, choice) => invoke("use_service", { provider, choice }),
+    updateService: () => invoke("update_service"),
     restartHelper: () => invoke("restart_helper"),
     openConsole: (id) => invoke("open_console", { id }),
     setSettings: (settings) => invoke("set_settings", { settings }),

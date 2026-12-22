@@ -31,6 +31,7 @@ have keeps working.
   ZeroHub shows it and you choose which one gets the traffic.
 - **One exit node at a time**, picked across all networks. None is used unless you choose it.
 - **DNS per network.** Each network answers for its own domains only.
+- **Uses the NetBird you have** on macOS, or brings its own. Install ZeroHub and nothing else.
 - **Browser sign-in or setup keys**, and import of the profiles of an installed NetBird.
 - **Menu bar and system tray** panel, light and dark, native window materials.
 - **Command line** for the same helper.

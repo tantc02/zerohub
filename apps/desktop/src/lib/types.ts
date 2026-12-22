@@ -91,18 +91,35 @@ export interface Settings {
   notify: boolean;
 }
 
+/** Which copy of a client runs the networks of its kind. */
+export type Choice = "installed" | "managed" | "off";
+
+export interface Service {
+  provider: Network["provider"];
+  /** Null while the helper is silent. */
+  choice: Choice | null;
+  /** Of the copy that runs the networks. Null if it is missing. */
+  version: string | null;
+  /** How many networks it can run. */
+  capacity: number;
+  /** The copy the user installed. */
+  own: { official: boolean; version: string; location: string; usable: boolean } | null;
+  /** The version that comes with this app. */
+  latest: string;
+  managed_location: string;
+}
+
 export interface Snapshot {
   platform: "macos" | "windows";
   version: string;
   helper: "starting" | "ready" | "stopped" | "missing" | "outdated";
-  /** The NetBird build the helper runs. */
-  client: "ready" | "missing" | "outdated";
+  services: Service[];
   overview: Overview;
   settings: Settings;
   launch_at_login: boolean;
   reduce_transparency: boolean;
-  /** Profiles of an installed NetBird that are not in ZeroHub yet. */
-  importable: number;
+  /** Names of profiles in the user's NetBird that are not in ZeroHub yet. */
+  importable: string[];
 }
 
 /** Changes the web view may ask the helper for. Everything else has a command of its own. */
@@ -117,6 +134,7 @@ export type Change =
   | { cmd: "set_winner"; range: string; id: string };
 
 export interface NewNetwork {
+  provider: Network["provider"];
   name: string;
   management_url: string;
   hue: Hue;
