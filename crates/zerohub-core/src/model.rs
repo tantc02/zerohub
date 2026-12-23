@@ -7,7 +7,8 @@ use anyhow::{Result, bail, ensure};
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 
-/// Id under which the NetBird client that ZeroHub does not manage is reported.
+/// Id of the network in the NetBird client that ZeroHub does not manage. It can only be connected
+/// and disconnected.
 pub const SYSTEM_ID: &str = "system";
 
 /// The kind of client behind a network. NetBird is the only one so far.
@@ -256,7 +257,7 @@ pub struct Route {
     pub via: Option<String>,
     /// In use on this device.
     pub selected: bool,
-    /// Not switched off by the user. A route can be enabled and yet unused, see [`Overlap`].
+    /// Not switched off by the user. An exit node can be enabled and yet unused.
     pub enabled: bool,
 }
 
@@ -280,7 +281,7 @@ pub struct NetworkView {
     pub name: String,
     pub management_url: String,
     pub hue: Hue,
-    /// False for the client that is only observed.
+    /// False for the network of [`SYSTEM_ID`].
     pub managed: bool,
     /// The user switched it on, whatever its state.
     pub wanted: bool,
@@ -301,14 +302,6 @@ pub struct NetworkView {
     pub routes: Vec<Route>,
     pub dns: Vec<DnsRule>,
     pub warnings: Vec<String>,
-}
-
-/// A range that networks offer although the installed client uses it. ZeroHub cannot change that.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Overlap {
-    pub range: IpNet,
-    /// Ids of the networks that go without it.
-    pub networks: Vec<String>,
 }
 
 /// Two networks that use the same addresses, so only one of them can be on.
@@ -349,7 +342,6 @@ pub struct Overview {
     pub helper_version: String,
     pub services: Vec<ServiceState>,
     pub networks: Vec<NetworkView>,
-    pub overlaps: Vec<Overlap>,
     pub clashes: Vec<Clash>,
     /// Until the user has seen it or connects something.
     pub kept_off: Vec<KeptOff>,
@@ -397,7 +389,11 @@ pub enum Request {
         #[serde(default)]
         auto_only: bool,
     },
-    DisconnectAll,
+    DisconnectAll {
+        /// Also the network of the installed client.
+        #[serde(default)]
+        installed: bool,
+    },
     SetOptions {
         id: String,
         options: Options,

@@ -38,7 +38,7 @@ impl Client {
     }
 
     async fn find(&self, name: &str) -> Result<NetworkView> {
-        let mut found = self.overview().await?.networks.into_iter().filter(|n| n.managed && (n.name == name || n.id == name));
+        let mut found = self.overview().await?.networks.into_iter().filter(|n| n.name == name || n.id == name);
         let first = found.next().with_context(|| format!("no network \"{name}\""))?;
         if found.next().is_some() {
             bail!("several networks are named \"{name}\", use the id");
@@ -57,7 +57,7 @@ fn print(n: &NetworkView) {
         n.interface.as_deref().unwrap_or_default(),
         connected,
         n.peers.len(),
-        if n.managed { n.id.as_str() } else { "(not managed by ZeroHub)" },
+        if n.managed { n.id.as_str() } else { "system (from the NetBird app)" },
     );
     for (label, value) in [("error", n.error.as_ref()), ("log in at", n.login_url.as_ref())] {
         if let Some(value) = value {
@@ -86,10 +86,6 @@ async fn main() -> Result<()> {
             for k in &overview.kept_off {
                 let by: Vec<_> = k.by.iter().map(|id| name(id)).collect();
                 println!("{} {}: same addresses as {}", name(&k.network), if k.turned_off { "was turned off" } else { "stayed off" }, by.join(", "));
-            }
-            for o in &overview.overlaps {
-                let all: Vec<_> = o.networks.iter().map(|id| name(id)).collect();
-                println!("{} is used by the installed client, not by {}", o.range, all.join(", "));
             }
         }
         ["use", which] => {

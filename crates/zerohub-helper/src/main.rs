@@ -13,8 +13,8 @@ mod task;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use zerohub_core::model::Choice;
-use zerohub_core::provider::{Mode, Paths};
+use zerohub_core::model::{Choice, Provider};
+use zerohub_core::provider::{Endpoint, Mode, Paths, engine};
 
 use clients::Clients;
 use manager::{Config, Manager};
@@ -58,7 +58,10 @@ fn main() -> Result<()> {
         }
         #[cfg(windows)]
         Some("service") => platform::run_service(),
-        Some("dev") => dev(PathBuf::from(flag(&args, "--dir")?), PathBuf::from(flag(&args, "--netbird")?)),
+        Some("dev") => {
+            let installed = flag(&args, "--installed").ok().map(|socket| Endpoint::Socket(socket.into()));
+            dev(PathBuf::from(flag(&args, "--dir")?), PathBuf::from(flag(&args, "--netbird")?), installed)
+        }
         _ => bail!("{USAGE}"),
     }
 }
@@ -70,6 +73,7 @@ pub fn run_privileged(owner: &str, stop: impl Future<Output = ()>) -> Result<()>
         clients: Clients::default(),
         mode: Mode::Tunnel,
         hostname: platform::hostname(),
+        installed: Some(engine(Provider::Netbird).installed_endpoint()),
     };
     run(cfg, zerohub_core::ipc::HELPER_ADDR, owner, stop)
 }
@@ -86,7 +90,8 @@ fn run(cfg: Config, addr: &str, owner: &str, stop: impl Future<Output = ()>) -> 
     })
 }
 
-fn dev(dir: PathBuf, netbird: PathBuf) -> Result<()> {
+/// `installed`: a daemon that plays the client of the user. The real one is never touched.
+fn dev(dir: PathBuf, netbird: PathBuf, installed: Option<Endpoint>) -> Result<()> {
     platform::refuse_admin()?;
     let dir = std::path::absolute(dir)?;
     std::fs::create_dir_all(&dir)?;
@@ -95,6 +100,7 @@ fn dev(dir: PathBuf, netbird: PathBuf) -> Result<()> {
         clients: Clients::fixed(netbird),
         mode: Mode::Netstack { socks_base: 12080 },
         hostname: "zerohub-dev".into(),
+        installed,
     };
     let addr = platform::dev_addr(&dir);
     println!("listening on {addr}");

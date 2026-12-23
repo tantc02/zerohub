@@ -94,10 +94,10 @@ fn main() {
         });
 }
 
-/// Disconnects every network once.
+/// Disconnects every network of ZeroHub once. The one in the NetBird app stays as it is.
 async fn disconnect(app: &AppHandle) {
     if !app.state::<AppState>().quitting.swap(true, Ordering::SeqCst) {
-        let _ = tokio::time::timeout(Duration::from_secs(15), helper::call(Request::DisconnectAll)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(15), helper::call(Request::DisconnectAll { installed: false })).await;
     }
 }
 

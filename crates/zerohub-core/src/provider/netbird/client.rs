@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use hyper_util::rt::TokioIo;
 use tonic::transport::{Channel, Uri};
 
-use super::super::{Endpoint, LoginOutcome, Session, Snapshot};
+use super::super::{Endpoint, LoginOutcome, Profile, Session, Snapshot};
 use super::launch::interface_name;
 use crate::dns::wanted_domains;
 use crate::model::{Fault, Link, Network, Peer, Problem, Route, State};
@@ -72,6 +72,17 @@ pub struct InstalledProfile {
     pub name: String,
     pub management_url: String,
     pub active: bool,
+}
+
+impl InstalledProfile {
+    /// What to call its network. `url` is the normalized address.
+    pub fn title(name: &str, url: &str) -> String {
+        if name != "default" {
+            return name.to_owned();
+        }
+        let host = url.split("://").last().unwrap_or(url);
+        if host == "api.netbird.io" { "NetBird Cloud".into() } else { host.to_owned() }
+    }
 }
 
 #[derive(Clone)]
@@ -197,6 +208,16 @@ impl Session for Client {
             peers: full.peers.into_iter().map(peer).collect(),
             routes,
         })
+    }
+
+    async fn profile(&self) -> Result<Profile> {
+        let active = limit("profile", RPC_TIMEOUT, self.rpc().get_active_profile(pb::GetActiveProfileRequest {})).await?;
+        let id = if active.id.is_empty() { active.profile_name.clone() } else { active.id };
+        let req = pb::GetConfigRequest { profile_name: id, username: active.username };
+        let config = limit("profile", RPC_TIMEOUT, self.rpc().get_config(req)).await?;
+        let url = crate::model::validate_management_url(&config.management_url).unwrap_or(config.management_url);
+        let name = if url.is_empty() { active.profile_name } else { InstalledProfile::title(&active.profile_name, &url) };
+        Ok(Profile { name, management_url: url })
     }
 
     async fn select_routes(&self, ids: Vec<String>, selected: bool) -> Result<()> {

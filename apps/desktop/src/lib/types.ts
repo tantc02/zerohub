@@ -41,6 +41,7 @@ export interface Network {
   name: string;
   management_url: string;
   hue: Hue;
+  /** False for the network of the NetBird app. It can only be connected and disconnected. */
   managed: boolean;
   wanted: boolean;
   options: Options;
@@ -59,12 +60,6 @@ export interface Network {
   routes: Route[];
   dns: { domain: string; server: string }[];
   warnings: string[];
-}
-
-/** A range the networks go without, because the user's own client uses it. */
-export interface Overlap {
-  range: string;
-  networks: string[];
 }
 
 /** Two networks that use the same addresses. */
@@ -89,7 +84,6 @@ export interface ExitChoice {
 export interface Overview {
   helper_version: string;
   networks: Network[];
-  overlaps: Overlap[];
   clashes: Clash[];
   kept_off: KeptOff[];
   exit: ExitChoice | null;

@@ -83,10 +83,10 @@ A login can take half a minute, so it gives way to a newer order such as Disconn
 NetBird switches on every route it receives, exit nodes included. Before each connect the helper
 therefore writes `deselect_all` to the daemon's state, and then selects what the arbiter allows:
 
-1. A range that the installed NetBird client uses stays with it, because ZeroHub does not control it.
-2. An exit node is used only if chosen, and only one.
+1. An exit node is used only if chosen, and only one.
+2. Every other route is used, unless the user switched it off.
 
-Networks that ZeroHub manages are never on together if they share addresses, because a packet could
+Two networks are never on together if they share addresses, because a packet could
 not tell which one it is for. Addresses are the network's own range and every route, except exit
 nodes and routes the user switched off. The helper enforces this, the app only asks:
 
@@ -95,8 +95,16 @@ nodes and routes the user switched off. The helper enforces this, the app only a
 - Addresses that are not known yet show up after connecting. The network that connected or changed
   last is turned off again, never the one that was there before. So the administrators of one
   network cannot turn off another.
+- The network of the installed NetBird app counts too. It can be turned on without ZeroHub, so it is
+  never refused; a network that is in its way turns off.
 - "Connect all" goes through the list from the top and skips what does not fit.
 - A network that reconnects keeps its addresses. One that waits for a sign-in does not.
+
+## The network of the NetBird app
+
+Its active profile is a network like the others, with the id `system`. The helper asks the installed
+daemon for its state (`helper/system.rs`) and may call only `Up` and `Down` on it, when the user asks.
+Options, routes, the name and the login stay with the NetBird app. Quitting ZeroHub leaves it on.
 
 ## DNS
 

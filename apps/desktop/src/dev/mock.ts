@@ -1,7 +1,7 @@
 // Made-up data for working on the interface in a browser: `pnpm dev`, then for example
 // http://127.0.0.1:5317/?platform=windows&theme=dark&count=15&window=tray
 // sample=errors|helper, setup=found|fresh|denied|old, netbird=official|own|old|ancient|managed|update|none|off|full,
-// sample=alloff|bare|removed|found|left|wide, import=none. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
+// sample=alloff|bare|removed|found|left|wide, import=none, own=on|off|login. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
 import type { Backend } from "../lib/api";
 import { rememberNetworks } from "../lib/nodata";
 import type { AddError, Change, Hue, Network, Outcome, Service, Snapshot } from "../lib/types";
@@ -67,7 +67,6 @@ export function mock(): Backend {
     },
     overview: {
       helper_version: "0.1.0", networks, exit: null, next: query.get("netbird") === "full" ? null : { interface: `utun${101 + networks.length}`, wg_port: 51821 + networks.length },
-      overlaps: query.get("own") ? [{ range: "10.8.0.0/24", networks: ["n0"] }] : [],
       clashes: networks.length < 5 ? [] : query.get("sample") === "wide"
         ? [0, 1, 2].map((i) => ({ networks: [`n${i}`, "n4"] as [string, string], ranges: [["10.20.0.0/16", "192.168.1.0/24", "172.20.0.0/16"][i]!] }))
         : [{ networks: ["n0", "n4"], ranges: ["10.20.0.0/16"] }],
@@ -81,26 +80,35 @@ export function mock(): Backend {
     },
   };
   const setup = query.get("setup");
-  if (setup) snap = { ...snap, helper: setup === "old" ? "outdated" : "missing", services: snap.services.map((s) => ({ ...s, choice: null, version: null, own: setup === "fresh" ? null : s.own })), overview: { ...snap.overview, networks: [], overlaps: [] } };
+  if (setup) snap = { ...snap, helper: setup === "old" ? "outdated" : "missing", services: snap.services.map((s) => ({ ...s, choice: null, version: null, own: setup === "fresh" ? null : s.own })), overview: { ...snap.overview, networks: [] } };
   if (query.get("sample") === "helper") {
     const off = snap.overview.networks.map((n) => ({ ...n, state: "off" as const, wanted: false, address: null, peers: [], login_url: null }));
-    snap = { ...snap, helper: "stopped", overview: { ...snap.overview, networks: off, overlaps: [] } };
+    snap = { ...snap, helper: "stopped", overview: { ...snap.overview, networks: off } };
   }
   if (query.get("sample") === "errors") {
     const broken = { state: "error" as const, address: null, peers: [] };
     networks[0] = { ...networks[0]!, ...broken, problem: "unreachable", error: "192.0.2.1:443: no answer within 5 s" };
     networks[1] = { ...networks[1]!, ...broken, problem: "stopped", error: "the client ended twice within a minute" };
-    snap = { ...snap, overview: { ...snap.overview, overlaps: [] } };
+    snap = { ...snap, overview: { ...snap.overview } };
+  }
+  // The network of the NetBird app, on, off or without a session.
+  const own = query.get("own");
+  if (own) {
+    const state = own === "off" ? "off" : own === "login" ? "needs_login" : "connected";
+    const { address, peers, routes, dns, ...rest } = network(0);
+    networks[0] = { ...rest, id: "system", name: "work", hue: "orange", managed: false, state, wanted: state === "connected", interface: "utun100", wg_port: null,
+      ...(state === "connected" ? { address, peers, routes, dns } : { address: null, peers: [], routes: [], dns: [] }) };
+    snap = { ...snap, overview: { ...snap.overview, clashes: snap.overview.clashes.map((c) => ({ ...c, networks: ["system", c.networks[1]] })) } };
   }
   if (query.get("sample") === "alloff") {
     const off = snap.overview.networks.map((n) => ({ ...n, state: "off" as const, wanted: false, address: null, peers: [], routes: [], dns: [] }));
-    snap = { ...snap, overview: { ...snap.overview, networks: off, overlaps: [] } };
+    snap = { ...snap, overview: { ...snap.overview, networks: off } };
   }
   // The first network is new and has nothing to show.
   if (query.get("sample") === "bare") networks[0] = { ...networks[0]!, peers: [], routes: [] };
   if (query.get("sample") === "removed") {
     rememberNetworks();
-    snap = { ...snap, overview: { ...snap.overview, networks: [], overlaps: [], events: [] } };
+    snap = { ...snap, overview: { ...snap.overview, networks: [], events: [] } };
   } else localStorage.clear();
   let denials = setup === "denied" ? 1 : 0;
   const admin = async (change: Partial<Snapshot>): Promise<Outcome> => {

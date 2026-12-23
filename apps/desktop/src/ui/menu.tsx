@@ -20,9 +20,11 @@ export function NetworkMenu({ network: n, children }: { network: Network; childr
             {n.address && <span>{ip(n.address)}</span>}
           </ContextMenu.Item>
           <ContextMenu.Item className="item" onSelect={() => run(api.openConsole(n.id))}>Open admin console</ContextMenu.Item>
-          <ContextMenu.Item className="item" disabled={halted} onSelect={() => rename(n.id)}>Rename</ContextMenu.Item>
-          <ContextMenu.Separator className="rule" />
-          <ContextMenu.Item className="item danger" disabled={halted} onSelect={() => remove(n.id)}>Remove network</ContextMenu.Item>
+          {n.managed && <>
+            <ContextMenu.Item className="item" disabled={halted} onSelect={() => rename(n.id)}>Rename</ContextMenu.Item>
+            <ContextMenu.Separator className="rule" />
+            <ContextMenu.Item className="item danger" disabled={halted} onSelect={() => remove(n.id)}>Remove network</ContextMenu.Item>
+          </>}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

@@ -21,7 +21,7 @@ export function status(n: Pick<Network, "state" | "problem">): string {
 
 /** The line below the name: the server, or what is wrong with it. */
 export function subline(n: Network): string {
-  if (n.state !== "error") return host(n.management_url);
+  if (n.state !== "error") return n.managed ? host(n.management_url) : "In the NetBird app";
   if (n.problem === "unreachable") return "Server didn’t answer";
   return n.problem === "stopped" ? "Service stopped" : (n.error ?? "Can’t connect");
 }

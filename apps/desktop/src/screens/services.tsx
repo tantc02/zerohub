@@ -114,7 +114,7 @@ export function ServicePage({ service: s, networks }: { service: Service; networ
     ? { text: "Its networks turn off. Your official NetBird, if you have one, stays.", action: "Remove NetBird" }
     : { text: `ZeroHub’s NetBird networks turn off. NetBird itself stays on ${here}.`, action: "Stop using NetBird" };
   const found = snap.importable.length > 0 && profiles(snap.importable);
-  const mine = networks.filter((n) => n.provider === s.provider);
+  const mine = networks.filter((n) => n.managed && n.provider === s.provider);
   return (
     <div className="page" style={{ gap: 24 }}>
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "15px 18px" }}>

@@ -1,20 +1,10 @@
 import { destination, isExit, status } from "../lib/format";
 import { usualDns } from "../lib/nodata";
-import type { ExitChoice, Overlap } from "../lib/types";
+import type { ExitChoice } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Dot, RadioList } from "../ui/controls";
 import { Pairs } from "./clash";
 import { Nothing } from "./empty";
-
-/** The user's own NetBird cannot be turned off from here, so it is no pair like the others. */
-function TakenCard({ overlap }: { overlap: Overlap }) {
-  return (
-    <section className="card" style={{ padding: 18 }}>
-      <h2 style={{ marginBottom: 2, fontSize: 15, fontWeight: 600 }}>{overlap.range} overlaps</h2>
-      <p className="dim pretty">Both networks advertise this range. The NetBird app on this device uses it, so NetBird gets the traffic.</p>
-    </section>
-  );
-}
 
 export function useExits() {
   const { api, snap, run } = useApp();
@@ -37,7 +27,7 @@ export function useExits() {
 
 export function Routes({ overview }: { overview: () => void }) {
   const { snap } = useApp();
-  const { networks, overlaps } = snap.overview;
+  const { networks } = snap.overview;
   const live = networks.filter((n) => n.state === "connected");
   const exits = useExits();
   const rows = live.flatMap((n) => [
@@ -49,7 +39,6 @@ export function Routes({ overview }: { overview: () => void }) {
   const dns = live.flatMap((n) => n.dns.map((d) => ({ ...d, n })));
   return (
     <div className="page">
-      {overlaps.map((o) => <TakenCard key={o.range} overlap={o} />)}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 28, alignItems: "flex-start" }}>
         <section style={{ flex: "999 1 380px", minWidth: 0 }}>
           {live.length === 0 && (

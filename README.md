@@ -27,8 +27,10 @@ have keeps working.
 ## Features
 
 - **Several networks at once.** Up to 32, each isolated from the others.
-- **Overlapping routes are settled, not left to chance.** When two networks offer the same range,
-  ZeroHub shows it and you choose which one gets the traffic.
+- **Works with the connection you already have.** The network of your NetBird app shows up in the
+  list, and you turn it on and off there. ZeroHub changes nothing else about it.
+- **Networks with the same addresses are kept apart.** ZeroHub asks before it turns one off for
+  the other, and shows which ones can't be on together.
 - **One exit node at a time**, picked across all networks. None is used unless you choose it.
 - **DNS per network.** Each network answers for its own domains only.
 - **Uses the NetBird you have** on macOS, or brings its own. Install ZeroHub and nothing else.

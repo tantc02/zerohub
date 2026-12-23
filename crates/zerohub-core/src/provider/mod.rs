@@ -82,6 +82,13 @@ pub struct Snapshot {
     pub domains: Vec<String>,
 }
 
+/// The network an installed client is set to. Empty where it does not say.
+#[derive(Debug, Default)]
+pub struct Profile {
+    pub name: String,
+    pub management_url: String,
+}
+
 /// How one kind of client is started.
 #[async_trait]
 pub trait Engine: Send + Sync {
@@ -111,6 +118,8 @@ pub trait Session: Send + Sync {
     /// Takes this device out of the network.
     async fn deregister(&self) -> Result<()>;
     async fn snapshot(&self) -> Result<Snapshot>;
+    /// Only for the installed client.
+    async fn profile(&self) -> Result<Profile>;
     async fn select_routes(&self, ids: Vec<String>, selected: bool) -> Result<()>;
 }
 

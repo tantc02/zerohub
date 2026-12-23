@@ -100,7 +100,7 @@ export function Tip({ text, side = "right", children }: { text?: string; side?: 
 export function NetworkControl(props: { network: Network; onConnect: () => void; onDisconnect: () => void }) {
   const { network: n } = props;
   const { halted } = useApp();
-  if (n.state === "needs_login") return <Button onClick={props.onConnect}>Sign in</Button>;
+  if (n.state === "needs_login") return <Button onClick={props.onConnect}>{n.managed ? "Sign in" : "Open NetBird"}</Button>;
   if (n.state === "error") return <Button onClick={props.onConnect}>{n.problem === "stopped" ? "Restart" : "Retry"}</Button>;
   return (
     <Switch

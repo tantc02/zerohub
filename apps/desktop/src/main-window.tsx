@@ -116,7 +116,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const [switching, setSwitching] = useState<string>();
   /** On their way out: leaving a network can take a few seconds. */
   const [removed, setRemoved] = useState<string[]>([]);
-  const networks = useMemo(() => snap.overview.networks.filter((n) => n.managed && !removed.includes(n.id)), [snap, removed]);
+  const networks = useMemo(() => snap.overview.networks.filter((n) => !removed.includes(n.id)), [snap, removed]);
   // Stays until Continue, also after everything is in place.
   const missing = needsSetup(snap);
   const [setup, setSetup] = useState(missing);
@@ -193,8 +193,6 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const words = noNetworks(hadNetworks());
   // Without the helper there is nothing to add a network to.
   const add = () => (setup ? go("overview") : setOverlay({ kind: "add" }));
-  // The NetBird app may still carry traffic of its own, and Routes shows it.
-  const bare = empty && !snap.overview.networks.some((n) => n.state === "connected");
   // An older helper answers nothing this app understands, so these pages have nothing to say but that.
   const update = setup && cause === "outdated" && ["overview", "routes", "activity"].includes(page);
   const live = networks.filter((n) => n.state === "connected").length;
@@ -217,7 +215,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const body: ReactNode =
     update ? <Setup key="setup" done={() => setSetup(false)} />
     : page === "network" && current ? <NetworkPage key={current.id} network={current} wide={!l.rail} />
-    : (page === "routes" && bare) || (page === "activity" && empty) ? known(snap) && <Blank page={page} add={add} />
+    : (page === "routes" || page === "activity") && empty ? known(snap) && <Blank page={page} add={add} />
     : page === "routes" ? <Routes overview={() => go("overview")} />
     : page === "activity" ? <Activity networks={networks} rail={l.rail} />
     : page === "services" ? <Services open={(s) => go({ service: s.provider })} />
@@ -274,13 +272,13 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
           {!mac && <Captions api={api} />}
           <header className="head">
             <div className="grow">
-              {page === "network" && current && editing && !halted ? (
+              {page === "network" && current?.managed && editing && !halted ? (
                 <NameField name={current.name} save={(name) => run(api.change({ cmd: "rename", id: current.id, name }))} close={() => setEditing(false)} />
               ) : (
                 <div className="row" style={{ gap: 4 }}>
                   {page === "service" && <button type="button" className="pencil back" aria-label="Back to Services" onClick={() => go("services")}><BackIcon /></button>}
                   <h1 className="clip">{title}</h1>
-                  {page === "network" && !halted && (
+                  {page === "network" && current?.managed && !halted && (
                     <button type="button" className="pencil" aria-label="Rename network" title="Rename" onClick={() => setEditing(true)}><PencilIcon /></button>
                   )}
                 </div>

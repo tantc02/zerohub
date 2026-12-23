@@ -28,6 +28,8 @@ administrator, userspace network. "Real" means interfaces, routes and DNS of the
 | Switching to the managed copy and back restarts the networks without a new login | | Pass, 3 s |
 | A third network, or going back with three, is refused with the user's own NetBird | | Pass, running networks stay up |
 | Turning NetBird off, also across a restart of the helper | | Pass |
+| Networks with the same addresses: refused, switched, skipped by “Connect all”, turned off when a server adds a range | | Pass |
+| The network of an installed client: on, off, switched, left on when quitting, turned on without ZeroHub. Its files stay the same | | Pass, with a daemon that plays the installed one |
 
 The real tests used an earlier helper with the stock NetBird client.
 
@@ -40,7 +42,8 @@ first setup, Services and every number of networks from 0 to 15 were checked in 
 ## Not tested yet
 
 - **Anything on Windows.** The code is type-checked for it, and CI builds and runs the unit tests.
-- Installing, updating and restarting the helper from the app, and a denied administrator prompt.
+- Installing and restarting the helper from the app, and a denied administrator prompt. Updating it worked once.
+- Turning the real NetBird app off and on from ZeroHub.
 - The text of "Copy details".
 - Adding a server on the internet from the app: here a firewall held the connection of the test
   program. TLS was tested with a local server.

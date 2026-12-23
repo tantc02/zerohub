@@ -17,6 +17,7 @@ ZeroHub starts programs as administrator and holds the keys of private networks.
 | Keys | In a directory only administrators can open, files `0600`. Setup keys are passed on and not stored |
 | Programs that run as administrator | The helper and one NetBird, both copied to a directory only administrators can change, see below |
 | Daemons | Their sockets are inside the closed directory |
+| The NetBird app | The helper asks its daemon for the state and may only connect and disconnect it, as any local user could with NetBird’s own command. Settings, profiles and logins are never changed, and every other request for it is refused |
 | Web view | Strict CSP, own files only, no navigation. An allowlist of commands per window and no plugins. It cannot name an address to open, or a program or argument for the administrator prompt |
 | Administrator prompt | Three fixed steps: install, put a NetBird in place, restart. Arguments are quoted by the system. Restarting runs the installed copy, which only administrators can change |
 | Unknown servers | Before a network is added, the app asks the address for its NetBird key: as the user, with certificate checks, 10 seconds and 16 KiB at most. The helper itself opens no connection to the network |

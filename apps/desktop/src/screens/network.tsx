@@ -86,7 +86,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
   const from = service && source(service);
   const on = n.state === "connected";
   const routes = n.routes.filter((r) => !isExit(r));
-  const usable = !halted && service?.choice !== "off";
+  const usable = !halted && (!n.managed || service?.choice !== "off");
   const peers = noPeers(n, usable);
   const resources = noResources(n, routes.length, usable);
   const nothing = ({ title, body, turnOn }: { title: string; body: string; turnOn?: boolean }) => (
@@ -95,7 +95,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
   return (
     <div className="page" style={{ gap: 18, ...hueStyle(n.hue) }}>
       <div className="card facts">
-        <Fact name="Service" value={{ official: "NetBird, official", own: "NetBird, installed by you", managed: "NetBird, managed by ZeroHub" }[from ?? "managed"]} />
+        <Fact name="Service" value={{ official: "NetBird, official", own: "NetBird, installed by you", managed: "NetBird, managed by ZeroHub", app: "The NetBird app" }[n.managed ? (from ?? "managed") : "app"]} />
         <Fact name="Address" value={ip(on ? n.address : null)} />
         <Fact name="Interface" value={n.interface ?? "–"} />
         <Fact name="WireGuard port" value={n.wg_port?.toString() ?? "–"} />
@@ -116,7 +116,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
               {routes.map((r) => (
                 <SettingRow key={r.id} name={r.id} note={`${destination(r)}${r.via ? `, through ${r.via}` : ""}`}>
                   <Switch
-                    disabled={halted} on={r.enabled} hue={n.hue} label={r.id}
+                    disabled={halted || !n.managed} on={r.enabled} hue={n.hue} label={r.id}
                     onChange={(enabled) => run(api.change({ cmd: "set_route", id: n.id, route: r.id, enabled }))}
                   />
                 </SettingRow>
@@ -124,7 +124,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
             </div>
           )}
         </Tabs.Content>
-        <Tabs.Content value="options" className="tab">
+        <Tabs.Content value="options" className="tab">{n.managed ? <>
           <div className="card">
             {OPTIONS.map(([key, name, note]) => (
               <SettingRow key={key} name={name} note={note}>
@@ -139,6 +139,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
             <span className="dim">Removing a network deletes its keys and settings from this device.</span>
             <Button kind="danger" disabled={halted} onClick={() => remove(n.id)}>Remove network</Button>
           </div>
+        </> : <Nothing title="Set up in the NetBird app" body="ZeroHub only turns this network on and off. Change its settings and routes in the NetBird app." />}
         </Tabs.Content>
       </Tabs.Root>
     </div>

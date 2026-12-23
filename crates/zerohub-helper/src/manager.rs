@@ -13,13 +13,13 @@ use zerohub_core::model::{
     State,
     NetworkView, validate_management_url, validate_name,
 };
-use zerohub_core::provider::{Binary, Mode, Paths, engine};
+use zerohub_core::provider::{Binary, Endpoint, Mode, Paths, engine};
 
 use crate::board::Board;
 use crate::clients::Clients;
 use crate::hostdns;
 use crate::store::{Store, new_id};
-use crate::system;
+use crate::system::{self, Installed};
 use crate::task::{self, Order};
 
 /// How many shared ranges are listed. More of them do not help anyone.
@@ -34,10 +34,13 @@ pub struct Config {
     pub clients: Clients,
     pub mode: Mode,
     pub hostname: String,
+    /// Where the client answers that the user installed.
+    pub installed: Option<Endpoint>,
 }
 
 pub struct Shared {
     pub cfg: Config,
+    pub installed: Option<Installed>,
     board: StdMutex<Board>,
     /// The board has something the manager should save.
     pub changed: Notify,
@@ -77,16 +80,25 @@ pub struct Manager {
     switching: Mutex<()>,
 }
 
-/// The networks that are on and share addresses with this one. Empty while its addresses are not known.
-fn rivals(board: &Board, networks: &[Network], net: &Network, on: &[String]) -> Vec<(String, BTreeSet<IpNet>)> {
-    let addresses = |n: &Network| {
-        let reach = board.reaches.get(&n.id)?;
-        Some(if n.options.accept_routes { reach.addresses(&n.disabled_routes) } else { [reach.overlay].into() })
-    };
-    let Some(mine) = addresses(net) else { return vec![] };
-    let others = networks.iter().filter(|n| n.id != net.id && on.contains(&n.id));
-    let common = |n: &Network| Some((n.id.clone(), shared(&mine, &addresses(n)?)));
-    others.filter_map(common).filter(|(_, ranges)| !ranges.is_empty()).collect()
+fn addresses(board: &Board, networks: &[Network], id: &str) -> Option<BTreeSet<IpNet>> {
+    let reach = board.reaches.get(id)?;
+    if id == SYSTEM_ID {
+        return Some(reach.addresses(&BTreeSet::new()));
+    }
+    let net = networks.iter().find(|n| n.id == id)?;
+    Some(if net.options.accept_routes { reach.addresses(&net.disabled_routes) } else { [reach.overlay].into() })
+}
+
+/// Those of `among` that share addresses with this network. Empty while its addresses are not known.
+fn rivals(board: &Board, networks: &[Network], id: &str, among: &[String]) -> Vec<(String, BTreeSet<IpNet>)> {
+    let Some(mine) = addresses(board, networks, id) else { return vec![] };
+    let common = |other: &String| Some((other.clone(), shared(&mine, &addresses(board, networks, other)?)));
+    among.iter().filter(|o| *o != id).filter_map(common).filter(|(_, ranges)| !ranges.is_empty()).collect()
+}
+
+/// The networks that are on.
+fn on(board: &Board) -> Vec<String> {
+    board.views.values().filter(|v| holds(v)).map(|v| v.id.clone()).collect()
 }
 
 /// A network that failed is tried again, so it keeps its addresses. One that waits for a sign-in does not.
@@ -95,14 +107,22 @@ fn holds(view: &NetworkView) -> bool {
 }
 
 fn clashes(board: &Board, networks: &[Network]) -> Vec<Clash> {
-    let all: Vec<String> = networks.iter().map(|n| n.id.clone()).collect();
+    let installed = board.views.contains_key(SYSTEM_ID).then(|| SYSTEM_ID.to_owned());
+    let all: Vec<String> = installed.into_iter().chain(networks.iter().map(|n| n.id.clone())).collect();
     let mut out = vec![];
-    for (i, net) in networks.iter().enumerate() {
-        for (other, ranges) in rivals(board, networks, net, &all[i + 1..]) {
-            out.push(Clash { networks: [net.id.clone(), other], ranges: first(ranges) });
+    for (i, id) in all.iter().enumerate() {
+        for (other, ranges) in rivals(board, networks, id, &all[i + 1..]) {
+            out.push(Clash { networks: [id.clone(), other], ranges: first(ranges) });
         }
     }
     out
+}
+
+/// Tells the user that "Connect all" left a network out.
+fn skip(board: &mut Board, id: &str, rivals: Vec<(String, BTreeSet<IpNet>)>) {
+    let ranges: BTreeSet<IpNet> = rivals.iter().flat_map(|(_, r)| r.iter().copied()).collect();
+    let ranges: Vec<_> = first(ranges).iter().map(ToString::to_string).collect();
+    board.keep_off(id, rivals.into_iter().map(|(id, _)| id).collect(), &ranges, None);
 }
 
 fn first(ranges: impl IntoIterator<Item = IpNet>) -> Vec<IpNet> {
@@ -119,19 +139,18 @@ impl Manager {
         let networks = &store.data.networks;
         let reaches = networks.iter().filter_map(|n| Some((n.id.clone(), n.reach.clone()?))).collect();
         let board = Board { preferences: store.data.preferences.clone(), reaches, ..Default::default() };
-        let mut on: Vec<String> = vec![];
+        let installed = cfg.installed.clone().map(Installed::new);
+        let shared = Arc::new(Shared { cfg, installed, board: StdMutex::new(board), changed: Notify::new() });
+        // Before any network connects, so that the installed client comes first.
+        system::start(shared.clone()).await;
+        let mut on = on(&shared.board());
         for net in networks.iter().filter(|n| n.enabled && n.options.auto_connect) {
-            if rivals(&board, networks, net, &on).is_empty() {
+            if rivals(&shared.board(), networks, &net.id, &on).is_empty() {
                 on.push(net.id.clone());
             }
         }
         // Two with the same addresses were both saved as on by an older version, or got new routes since.
         store.data.networks.iter_mut().filter(|n| n.options.auto_connect).for_each(|n| n.enabled &= on.contains(&n.id));
-        let shared = Arc::new(Shared { cfg, board: StdMutex::new(board), changed: Notify::new() });
-        if tunnel {
-            // Before any network connects, so that the installed client comes first.
-            system::start(shared.clone()).await;
-        }
         let mut tasks = HashMap::new();
         for net in &store.data.networks {
             let wanted = on.contains(&net.id);
@@ -183,6 +202,16 @@ impl Manager {
                 let id = self.add(provider, &name, &management_url, hue).await?;
                 return self.view(&id);
             }
+            Request::Connect { id, setup_key, switch } if id == SYSTEM_ID => {
+                ensure!(setup_key.is_none(), "Sign in with the NetBird app.");
+                self.make_room(&id, &switch).await?;
+                system::turn(&self.shared, true).await?;
+                return self.view(&id);
+            }
+            Request::Disconnect { id } if id == SYSTEM_ID => {
+                system::turn(&self.shared, false).await?;
+                return self.view(&id);
+            }
             Request::Connect { id, setup_key, switch } => {
                 let provider = self.inner.lock().await.store.get(&id)?.provider;
                 ensure!(self.shared.choice(provider) != Choice::Off, OFF);
@@ -199,9 +228,12 @@ impl Manager {
             Request::Remove { id } => self.remove(&id).await?,
             Request::Rename { id, name } => self.rename(&id, &name).await?,
             Request::ConnectAll { auto_only } => self.connect_all(auto_only).await?,
-            Request::DisconnectAll => {
+            Request::DisconnectAll { installed } => {
                 self.shared.board().kept_off.clear();
                 self.turn_off(|_| true).await?;
+                if installed && self.shared.board().views.contains_key(SYSTEM_ID) {
+                    system::turn(&self.shared, false).await?;
+                }
             }
             Request::SetOptions { id, options } => self.set_options(&id, options).await?,
             Request::SetRoute { id, route, enabled } => self.set_route(&id, route, enabled).await?,
@@ -225,13 +257,12 @@ impl Manager {
         let version = self.shared.cfg.clients.version(choice);
         let services = vec![ServiceState { provider, choice, version, capacity: self.shared.capacity(provider) }];
         let board = self.shared.board();
-        // In the order they were added; the installed client goes last.
+        // In the order they were added, after the one that was there before ZeroHub.
         let managed = inner.store.data.networks.iter().filter_map(|n| board.views.get(&n.id));
         Overview {
             helper_version: env!("CARGO_PKG_VERSION").into(),
             services,
-            networks: managed.chain(board.views.get(SYSTEM_ID)).cloned().collect(),
-            overlaps: board.arbiter.overlaps(),
+            networks: board.views.get(SYSTEM_ID).into_iter().chain(managed).cloned().collect(),
             clashes: clashes(&board, &inner.store.data.networks),
             kept_off: board.kept_off.clone(),
             exit: board.preferences.exit.clone(),
@@ -343,20 +374,18 @@ impl Manager {
         let rivals: Vec<String> = {
             let inner = self.inner.lock().await;
             let networks = &inner.store.data.networks;
-            let net = networks.iter().find(|n| n.id == id).context("no such network")?;
             let mut board = self.shared.board();
             // Whether a sign-in succeeds is open, so nothing is turned off for it yet.
             if board.views.get(id).is_some_and(|v| holds(v) || v.state == State::NeedsLogin) {
                 board.kept_off.clear();
                 return Ok(());
             }
-            let on: Vec<String> = board.views.values().filter(|v| holds(v)).map(|v| v.id.clone()).collect();
-            let rivals: Vec<String> = rivals(&board, networks, net, &on).into_iter().map(|(id, _)| id).collect();
+            let rivals: Vec<String> = rivals(&board, networks, id, &on(&board)).into_iter().map(|(id, _)| id).collect();
             if !rivals.iter().all(|r| agreed.contains(r)) {
                 let verb = if rivals.len() == 1 { "is" } else { "are" };
                 bail!(
                     "{} uses the same addresses as {}, which {verb} on. They can’t be on together.",
-                    net.name,
+                    board.names(&[id.to_owned()]),
                     board.names(&rivals)
                 );
             }
@@ -364,6 +393,10 @@ impl Manager {
             board.kept_off.clear();
             rivals
         };
+        // First, because it is the one that can refuse.
+        if rivals.iter().any(|r| r == SYSTEM_ID) {
+            system::turn(&self.shared, false).await?;
+        }
         self.turn_off(|n| rivals.contains(&n.id)).await
     }
 
@@ -378,6 +411,7 @@ impl Manager {
     async fn connect_all(&self, auto_only: bool) -> Result<()> {
         let mut inner = self.inner.lock().await;
         let mut ids = vec![];
+        let mut installed = false;
         let shared = &self.shared;
         let paths = &self.shared.cfg.paths;
         // Asked now, because it needs the board, which is locked below.
@@ -392,19 +426,27 @@ impl Manager {
             if !auto_only {
                 board.kept_off.clear();
             }
-            let mut on: Vec<String> = board.views.values().filter(|v| holds(v)).map(|v| v.id.clone()).collect();
+            let mut on = on(&board);
             let networks = inner.store.data.networks.clone();
+            // The installed client decides on its own what happens at login.
+            if !auto_only && board.views.get(SYSTEM_ID).is_some_and(|v| matches!(v.state, State::Off | State::Error)) {
+                let rivals = rivals(&board, &networks, SYSTEM_ID, &on);
+                if rivals.is_empty() {
+                    installed = true;
+                    on.push(SYSTEM_ID.into());
+                } else {
+                    skip(&mut board, SYSTEM_ID, rivals);
+                }
+            }
             // Earlier in the list wins, and the user hears about the others.
             for net in inner.store.data.networks.iter_mut().filter(|n| starts(n)) {
                 if !on.contains(&net.id) {
-                    let rivals = rivals(&board, &networks, net, &on);
+                    let rivals = rivals(&board, &networks, &net.id, &on);
                     if !rivals.is_empty() {
                         net.enabled = false;
                         // At login nobody asked for all of them; the list says it anyway.
                         if !auto_only {
-                            let ranges: BTreeSet<IpNet> = rivals.iter().flat_map(|(_, r)| r.iter().copied()).collect();
-                            let ranges: Vec<_> = first(ranges).iter().map(ToString::to_string).collect();
-                            board.keep_off(&net.id, rivals.into_iter().map(|(id, _)| id).collect(), &ranges, None);
+                            skip(&mut board, &net.id, rivals);
                         }
                         continue;
                     }
@@ -426,6 +468,10 @@ impl Manager {
             {
                 task.send(Order::Start).await.ok();
             }
+        }
+        drop(inner);
+        if installed {
+            system::turn(&self.shared, true).await?;
         }
         Ok(())
     }

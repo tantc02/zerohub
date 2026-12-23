@@ -35,7 +35,7 @@ function ExitNode() {
 }
 
 export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
-  const networks = snap.overview.networks.filter((n) => n.managed);
+  const { networks } = snap.overview;
   const body = useRef<HTMLDivElement>(null);
   const mac = snap.platform === "macos";
   const empty = networks.length === 0;

@@ -6,7 +6,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use zerohub_core::model::{
-    Choice, ExitChoice, Fault, Hue, NetworkView, Options, Problem, Provider, Request, Response, State as NetworkState,
+    Choice, ExitChoice, Fault, Hue, NetworkView, Options, Problem, Provider, Request, Response, SYSTEM_ID, State as NetworkState,
     validate_login_url, validate_management_url,
 };
 
@@ -41,7 +41,7 @@ impl Change {
             Self::Disconnect { id } => Request::Disconnect { id },
             Self::Rename { id, name } => Request::Rename { id, name },
             Self::ConnectAll => Request::ConnectAll { auto_only: false },
-            Self::DisconnectAll => Request::DisconnectAll,
+            Self::DisconnectAll => Request::DisconnectAll { installed: true },
             Self::SetOptions { id, options } => Request::SetOptions { id, options },
             Self::SetRoute { id, route, enabled } => Request::SetRoute { id, route, enabled },
             Self::SetExit { exit } => Request::SetExit { exit },
@@ -124,7 +124,7 @@ pub async fn restart_helper(app: AppHandle) -> Result<Outcome> {
 
 fn network(app: &AppHandle, id: &str) -> Result<NetworkView> {
     let overview = app.state::<AppState>().snapshot().overview;
-    overview.networks.into_iter().find(|n| n.managed && n.id == id).ok_or_else(|| "no such network".into())
+    overview.networks.into_iter().find(|n| n.id == id).ok_or_else(|| "no such network".into())
 }
 
 fn open_url(app: &AppHandle, url: &str) -> Result<()> {
@@ -212,6 +212,10 @@ pub async fn connect(app: AppHandle, id: String, off: Vec<String>) -> Result<boo
     // A login that already waits is opened again instead of being replaced.
     if let Ok(true) = network(&app, &id).and_then(|n| open_login(&app, &n)) {
         return Ok(true);
+    }
+    if id == SYSTEM_ID && network(&app, &id)?.state == NetworkState::NeedsLogin {
+        services::open_netbird(&app).map_err(text)?;
+        return Ok(false);
     }
     match ask(&app, Request::Connect { id, setup_key: None, switch: off }).await? {
         Response::Network { network } => open_login(&app, &network),

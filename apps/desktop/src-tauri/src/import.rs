@@ -36,20 +36,12 @@ pub fn missing<'a>(
     overview: &'a Overview,
 ) -> impl Iterator<Item = (&'a InstalledProfile, String)> {
     profiles.iter().filter_map(|p| Some((p, validate_management_url(&p.management_url).ok()?))).filter(|(_, url)| {
-        overview.networks.iter().all(|n| !n.managed || n.management_url != *url)
+        overview.networks.iter().all(|n| n.management_url != *url)
     })
 }
 
-fn title(profile: &InstalledProfile, url: &str) -> String {
-    if profile.name != "default" {
-        return profile.name.clone();
-    }
-    let host = url.split("://").last().unwrap_or(url);
-    if host == "api.netbird.io" { "NetBird Cloud".into() } else { host.into() }
-}
-
 pub fn names(profiles: &[InstalledProfile], overview: &Overview) -> Vec<String> {
-    missing(profiles, overview).map(|(p, url)| title(p, &url)).collect()
+    missing(profiles, overview).map(|(p, url)| InstalledProfile::title(&p.name, &url)).collect()
 }
 
 pub async fn run(app: &AppHandle) -> Result<()> {
@@ -57,7 +49,7 @@ pub async fn run(app: &AppHandle) -> Result<()> {
         let state = app.state::<AppState>();
         let overview = state.snapshot().overview;
         let profiles = state.profiles.lock().unwrap_or_else(|p| p.into_inner());
-        missing(&profiles, &overview).map(|(p, url)| (title(p, &url), url)).collect()
+        missing(&profiles, &overview).map(|(p, url)| (InstalledProfile::title(&p.name, &url), url)).collect()
     };
     for (name, management_url) in wanted {
         helper::call(Request::Add { provider: Provider::Netbird, name, management_url, hue: None }).await?;

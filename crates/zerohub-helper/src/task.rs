@@ -399,7 +399,7 @@ impl Task {
         }
         let Some(session) = self.session.clone() else { return };
         match session.snapshot().await {
-            Ok(snap) => self.absorb(&session, snap).await,
+            Ok(snap) => self.absorb(snap).await,
             Err(_) if !self.running() => {}
             Err(e) => {
                 self.release().await;
@@ -431,7 +431,7 @@ impl Task {
         }
     }
 
-    async fn absorb(&mut self, session: &SharedSession, snap: Snapshot) {
+    async fn absorb(&mut self, snap: Snapshot) {
         if snap.state != State::Connected {
             let was_on = self.view.state == State::Connected;
             self.release().await;
@@ -475,18 +475,11 @@ impl Task {
         };
         match joined {
             Ok(()) => {}
-            Err(Refusal::Clash { by, ranges }) => {
+            Err(Refusal { by, ranges }) => {
                 self.stop(false).await;
                 let ranges: Vec<_> = ranges.iter().take(SHOWN).map(ToString::to_string).collect();
                 self.shared.board().keep_off(&self.net.id, by, &ranges, Some(self.view.clone()));
                 self.shared.changed.notify_one();
-                return;
-            }
-            Err(Refusal::Installed(conflict)) => {
-                self.release().await;
-                let _ = session.down().await;
-                self.wanted = false;
-                self.fail(Problem::Other, conflict);
                 return;
             }
         }

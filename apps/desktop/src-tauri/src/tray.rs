@@ -34,7 +34,7 @@ pub struct Panel {
 }
 
 fn look(snapshot: &Snapshot) -> Look {
-    let state = |s| snapshot.overview.networks.iter().any(|n| n.managed && n.state == s);
+    let state = |s| snapshot.overview.networks.iter().any(|n| n.state == s);
     if snapshot.helper == HelperStatus::Stopped || state(NetworkState::NeedsLogin) || state(NetworkState::Error) {
         Look::Attention
     } else if state(NetworkState::Connected) {

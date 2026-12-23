@@ -5756,7 +5756,7 @@ dependencies = [
 
 [[package]]
 name = "zerohub"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5766,7 +5766,7 @@ dependencies = [
 
 [[package]]
 name = "zerohub-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5789,7 +5789,7 @@ dependencies = [
 
 [[package]]
 name = "zerohub-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "objc2",
@@ -5816,7 +5816,7 @@ dependencies = [
 
 [[package]]
 name = "zerohub-helper"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "ipnet",

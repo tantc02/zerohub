@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use anyhow::Result;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 use zerohub_core::model::{Choice, Overview, Provider, Request};
 use zerohub_core::provider::engine;
 use zerohub_core::provider::netbird::{BUNDLED_VERSION, installed};
@@ -97,6 +98,12 @@ async fn tell(provider: Provider, choice: Choice) -> Result<()> {
 
 /// Installs what is missing and starts using it. One prompt, except when the user's own NetBird
 /// turns out not to fit.
+/// Opens the app of the installed client, for what only it can do.
+pub fn open_netbird(app: &AppHandle) -> Result<()> {
+    let path = if cfg!(windows) { r"C:\Program Files\NetBird\netbird-ui.exe" } else { "/Applications/NetBird.app" };
+    Ok(app.opener().open_path(path, None::<&str>)?)
+}
+
 pub async fn set_up(app: &AppHandle) -> Result<Outcome> {
     let choice = plan();
     if app.state::<AppState>().snapshot().helper == HelperStatus::Ready {

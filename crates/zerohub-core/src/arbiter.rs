@@ -2,14 +2,14 @@
 //! effects; the helper applies the result.
 //!
 //! Networks that share addresses are never on together: a packet could not tell which one it is
-//! for. The client ZeroHub does not manage is the exception, because it cannot be turned off from
-//! here. It keeps what it uses, and the others go without.
+//! for. The client ZeroHub does not manage can also be turned on without it. It is never refused, so
+//! the others give way to it.
 
 use std::collections::BTreeSet;
 
 use ipnet::IpNet;
 
-use crate::model::{Overlap, Preferences, Reach, Route};
+use crate::model::{Preferences, Reach, Route};
 
 /// More routes than this are not remembered. A connected network is always compared in full.
 const REMEMBERED: usize = 1000;
@@ -33,10 +33,6 @@ impl Offer {
             .iter()
             .filter(|r| !r.is_exit() && !self.disabled_routes.contains(&r.id))
             .filter_map(|r| r.range.map(|range| range.trunc()))
-    }
-
-    fn offers(&self, range: IpNet) -> bool {
-        self.ranges().any(|r| r == range)
     }
 
     /// Everything that must not belong to another network too.
@@ -73,13 +69,11 @@ pub fn shared(a: &BTreeSet<IpNet>, b: &BTreeSet<IpNet>) -> BTreeSet<IpNet> {
     out
 }
 
-/// Why a network must not stay connected.
+/// A network must not stay connected, because these use the same addresses.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Refusal {
-    /// It uses the same addresses as these networks, which were there first.
-    Clash { by: Vec<String>, ranges: BTreeSet<IpNet> },
-    /// Its own range is taken by the installed client.
-    Installed(String),
+pub struct Refusal {
+    pub by: Vec<String>,
+    pub ranges: BTreeSet<IpNet>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -123,26 +117,18 @@ impl Arbiter {
     }
 
     fn check(&self, offer: &Offer, before: Option<&Offer>) -> Result<(), Refusal> {
-        let overlaps = |a: &IpNet, b: &IpNet| a.contains(b) || b.contains(a);
-        if let Some(other) = self.live().find(|o| !o.managed && overlaps(&o.overlay, &offer.overlay)) {
-            return Err(Refusal::Installed(format!(
-                "Its address range {} overlaps {} of {}. Change the network range in one of the two dashboards.",
-                offer.overlay, other.overlay, other.name
-            )));
-        }
         let mine = offer.addresses();
-        if before.is_some_and(|b| b.addresses() == mine) {
-            return Ok(());
-        }
+        // What did not change was fine before, except for a client that came without asking.
+        let same = before.is_some_and(|b| b.addresses() == mine);
         let (mut by, mut ranges) = (vec![], BTreeSet::new());
-        for other in self.entries.iter().map(|e| &e.offer).filter(|o| o.managed && o.id != offer.id) {
+        for other in self.entries.iter().map(|e| &e.offer).filter(|o| o.id != offer.id && !(same && o.managed)) {
             let common = shared(&mine, &other.addresses());
             if !common.is_empty() {
                 by.push(other.id.clone());
                 ranges.extend(common);
             }
         }
-        if by.is_empty() { Ok(()) } else { Err(Refusal::Clash { by, ranges }) }
+        if by.is_empty() { Ok(()) } else { Err(Refusal { by, ranges }) }
     }
 
     /// The connection is gone, but the user still wants it.
@@ -161,30 +147,16 @@ impl Arbiter {
     pub fn verdict(&self, id: &str, prefs: &Preferences) -> Verdict {
         let mut verdict = Verdict::default();
         let Some(me) = self.live().find(|o| o.id == id) else { return verdict };
-        let installed = || self.live().filter(|o| !o.managed);
         for route in me.routes.iter().filter(|r| !me.disabled_routes.contains(&r.id)) {
-            let used = match route.range {
-                _ if route.is_exit() => {
-                    prefs.exit.as_ref().is_some_and(|e| e.network == me.id && e.route == route.id)
-                }
-                None => true,
-                Some(range) => {
-                    let range = range.trunc();
-                    // A route into its own range would cut off its peers.
-                    if let Some(other) = installed().find(|o| o.overlay.contains(&range)) {
-                        verdict.warnings.push(format!("{range} is not used, it belongs to {}", other.name));
-                        false
-                    } else {
-                        !installed().any(|o| o.offers(range))
-                    }
-                }
-            };
-            if used {
+            let chosen = || prefs.exit.as_ref().is_some_and(|e| e.network == me.id && e.route == route.id);
+            if !route.is_exit() || chosen() {
                 verdict.routes.insert(route.id.clone());
             }
         }
         for domain in &me.domains {
-            let first = installed().chain(self.live().filter(|o| o.managed)).find(|o| o.domains.contains(domain));
+            // The names of the installed client cannot be changed from here.
+            let by = |managed| self.live().filter(move |o| o.managed == managed);
+            let first = by(false).chain(by(true)).find(|o| o.domains.contains(domain));
             match first {
                 Some(holder) if holder.id != me.id => verdict
                     .warnings
@@ -193,14 +165,6 @@ impl Arbiter {
             }
         }
         verdict
-    }
-
-    /// What the installed client takes from the others.
-    pub fn overlaps(&self) -> Vec<Overlap> {
-        let taken: BTreeSet<IpNet> = self.live().filter(|o| !o.managed).flat_map(Offer::ranges).collect();
-        let losers = |range| self.live().filter(|o| o.managed && o.offers(range)).map(|o| o.id.clone()).collect();
-        let overlaps = taken.into_iter().map(|range| Overlap { range, networks: losers(range) });
-        overlaps.filter(|o| !o.networks.is_empty()).collect()
     }
 }
 
@@ -235,7 +199,7 @@ mod tests {
 
     fn clash(result: Result<(), Refusal>) -> (Vec<String>, Vec<String>) {
         match result {
-            Err(Refusal::Clash { by, ranges }) => (by, ranges.iter().map(ToString::to_string).collect()),
+            Err(Refusal { by, ranges }) => (by, ranges.iter().map(ToString::to_string).collect()),
             other => panic!("{other:?}"),
         }
     }
@@ -309,22 +273,14 @@ mod tests {
     }
 
     #[test]
-    fn installed_client_is_never_refused() {
+    fn the_others_give_way_to_the_installed_client() {
         let mut a = Arbiter::default();
-        a.join(offer("a", "100.92.1.1/16", &[], &[])).unwrap();
-        a.join(offer("system", "100.92.2.2/16", &[], &[])).unwrap();
-        assert!(matches!(a.join(offer("a", "100.92.1.1/16", &[], &[])), Err(Refusal::Installed(_))));
-    }
-
-    #[test]
-    fn installed_client_keeps_its_ranges() {
-        let mut a = Arbiter::default();
-        let p = Preferences::default();
-        a.join(offer("a", "100.70.0.1/16", &[("lan", "10.0.0.0/8"), ("in", "100.71.3.0/24"), ("x", "172.20.0.0/16")], &[])).unwrap();
-        a.join(offer("system", "100.71.0.1/16", &[("s", "10.0.0.0/8")], &[])).unwrap();
-        let v = a.verdict("a", &p);
-        assert_eq!((v.routes.into_iter().collect::<Vec<_>>(), v.warnings.len()), (vec!["x".to_owned()], 1));
-        assert_eq!(a.overlaps(), [Overlap { range: "10.0.0.0/8".parse().unwrap(), networks: vec!["a".into()] }]);
+        let first = || offer("a", "100.70.0.1/16", &[("lan", "10.0.0.0/8")], &[]);
+        a.join(first()).unwrap();
+        a.join(offer("system", "100.71.0.1/16", &[("s", "10.20.0.0/16")], &[])).expect("it is never refused");
+        assert_eq!(clash(a.join(first())), (vec!["system".into()], vec!["10.20.0.0/16".into()]), "though nothing changed for a");
+        a.leave("system");
+        a.join(first()).unwrap();
     }
 
     #[test]
