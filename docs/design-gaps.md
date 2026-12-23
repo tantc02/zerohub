@@ -18,6 +18,7 @@ already there. Replace the stand-in once there is a design.
 | Another failed action, such as an import or a login link that cannot be opened | Nothing visible besides the state |
 | Two networks answer for the same domain | A warning in the command line only |
 | A range that the user’s own NetBird uses too. It can’t be turned off from ZeroHub | The former overlap card on Routes, without a choice |
+| The helper is from an older version | The first setup, on Overview, Routes and Activity. Its words don’t say that this is an update |
 | Several networks turned off because of their addresses | One notice after the other |
 | Resources of a network that is not connected | The messages of the Peers tab, with "resources". They are only known while connected |
 | The tray panel after the last network was removed | "No networks left", the rest as before the first one |

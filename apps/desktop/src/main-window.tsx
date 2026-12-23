@@ -120,10 +120,10 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   // Stays until Continue, also after everything is in place.
   const missing = needsSetup(snap);
   const [setup, setSetup] = useState(missing);
-  const [first, setFirst] = useState(snap.helper === "missing");
+  const [cause, setCause] = useState(snap.helper);
   if (missing && !setup) {
     setSetup(true);
-    setFirst(snap.helper === "missing");
+    setCause(snap.helper);
   }
   const halted = snap.helper === "stopped" && !setup;
   const mac = snap.platform === "macos";
@@ -195,11 +195,14 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const add = () => (setup ? go("overview") : setOverlay({ kind: "add" }));
   // The NetBird app may still carry traffic of its own, and Routes shows it.
   const bare = empty && !snap.overview.networks.some((n) => n.state === "connected");
+  // An older helper answers nothing this app understands, so these pages have nothing to say but that.
+  const update = setup && cause === "outdated" && ["overview", "routes", "activity"].includes(page);
   const live = networks.filter((n) => n.state === "connected").length;
   const anyOn = networks.some((n) => n.wanted);
 
   const [title, subtitle]: [string, string] =
-    page === "network" && current ? [current.name, `${status(current)}, ${host(current.management_url)}`]
+    update ? ["Setup", "\u00a0"]
+    : page === "network" && current ? [current.name, `${status(current)}, ${host(current.management_url)}`]
     : page === "routes" ? ["Routes", `Where traffic from ${mac ? "this Mac" : "this PC"} goes`]
     : page === "activity" ? ["Activity", "Today"]
     : page === "services" ? ["Services", "The software that carries your networks"]
@@ -207,12 +210,13 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
       official: `Official version, already on ${device(snap.platform)}`, own: `Installed by you, already on ${device(snap.platform)}`, managed: "Managed by ZeroHub",
     }[source(service)!]]
     : page === "settings" ? ["Settings", `ZeroHub ${snap.version}`]
-    : setup ? ["Setup", first ? `First time on this ${mac ? "Mac" : "PC"}` : "\u00a0"]
+    : setup ? ["Setup", cause === "missing" ? `First time on this ${mac ? "Mac" : "PC"}` : "\u00a0"]
     : snap.helper === "starting" || (halted && empty) ? ["Overview", "\u00a0"]
     : ["Overview", empty ? words.subtitle : `${live} of ${networks.length}${l.rail ? "" : " networks"} connected`];
 
   const body: ReactNode =
-    page === "network" && current ? <NetworkPage key={current.id} network={current} wide={!l.rail} />
+    update ? <Setup key="setup" done={() => setSetup(false)} />
+    : page === "network" && current ? <NetworkPage key={current.id} network={current} wide={!l.rail} />
     : (page === "routes" && bare) || (page === "activity" && empty) ? known(snap) && <Blank page={page} add={add} />
     : page === "routes" ? <Routes overview={() => go("overview")} />
     : page === "activity" ? <Activity networks={networks} rail={l.rail} />
@@ -246,7 +250,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
             {!mac && <><Logo size={18} small />{!l.rail && <span>ZeroHub</span>}</>}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>{NAV.map(([id, label, icon]) => nav(id, label, icon))}</div>
-          {!l.rail && <div className="side-title">Networks</div>}
+          {!l.rail && (!empty || known(snap)) && <div className="side-title">Networks</div>}
           <div className="side-list">
             {!l.rail && networks.map((n) => (
               <NetworkMenu key={n.id} network={n}>
