@@ -1,14 +1,18 @@
 import { ToggleGroup } from "radix-ui";
 import { useState } from "react";
 import { time } from "../lib/format";
+import { noEvents } from "../lib/nodata";
 import type { Network } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Dot } from "../ui/controls";
+import { Nothing } from "./empty";
 
 export function Activity({ networks, rail }: { networks: Network[]; rail: boolean }) {
   const { snap } = useApp();
-  const [filter, setFilter] = useState("all");
+  const [picked, setFilter] = useState("all");
   const by = new Map(networks.map((n) => [n.id, n]));
+  // The picked network can be removed in the meantime.
+  const filter = by.has(picked) ? picked : "all";
   const events = snap.overview.events.filter((e) => by.has(e.network) && (filter === "all" || filter === e.network));
   const widths = rail ? ["22%", "34%", "44%"] : ["13%", "26%", "61%"];
   return (
@@ -17,7 +21,9 @@ export function Activity({ networks, rail }: { networks: Network[]; rail: boolea
         <ToggleGroup.Item className="btn" value="all">All</ToggleGroup.Item>
         {networks.map((n) => <ToggleGroup.Item key={n.id} className="btn" value={n.id}>{n.name}</ToggleGroup.Item>)}
       </ToggleGroup.Root>
-      <table className="table">
+      {events.length === 0 ? (
+        <Nothing {...noEvents(by.get(filter)?.name)} action={filter === "all" ? undefined : "Show all networks"} onAction={() => setFilter("all")} />
+      ) : <table className="table">
         <thead>
           <tr>{["Time", "Network", "Event"].map((h, i) => <th key={h} scope="col" style={{ width: widths[i] }}>{h}</th>)}</tr>
         </thead>
@@ -33,7 +39,7 @@ export function Activity({ networks, rail }: { networks: Network[]; rail: boolea
             );
           })}
         </tbody>
-      </table>
+      </table>}
     </div>
   );
 }

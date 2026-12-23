@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Backend } from "./lib/api";
 import { host, status, time } from "./lib/format";
 import { layout } from "./lib/layout";
+import { hadNetworks, known, noNetworks, rememberNetworks } from "./lib/nodata";
 import { device, NAMES, needsSetup, source } from "./lib/services";
 import type { Network, Service, Snapshot } from "./lib/types";
 import { Activity } from "./screens/activity";
 import { AddNetwork, WaitForLogin } from "./screens/add";
-import { Empty } from "./screens/empty";
+import { Blank, Empty } from "./screens/empty";
 import { NetworkPage } from "./screens/network";
 import { Overview } from "./screens/overview";
 import { RemoveNetwork } from "./screens/remove";
@@ -126,6 +127,23 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const waiting = overlay?.kind === "wait" ? networks.find((n) => n.id === overlay.id) : undefined;
   const { expired, dismiss } = useExpired(networks, waiting?.id);
 
+  // A network that was added but never connected does not count: giving up its login is no removal.
+  const connected = networks.some((n) => n.state === "connected");
+  useEffect(() => {
+    if (connected) rememberNetworks();
+  }, [connected]);
+
+  const fromTray = useRef(() => {});
+  useEffect(() => {
+    fromTray.current = () => {
+      if (!overlay) add();
+    };
+  });
+  useEffect(() => {
+    const stop = api.onAdd(() => fromTray.current());
+    return () => void stop.then((off) => off());
+  }, [api]);
+
   // Closes the dialog once the login ended in any way. The dialog can open before the snapshot
   // that shows the login, so it has to be seen first.
   const seenLogin = useRef(false);
@@ -151,6 +169,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     setEditing(edit);
   };
   const remove = (id: string) => {
+    rememberNetworks();
     setRemoved((ids) => [...ids, id]);
     if (typeof screen === "object" && "network" in screen && screen.network === id) go("overview");
     // Comes back if it could not be removed.
@@ -165,6 +184,11 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const service = typeof screen === "object" && "service" in screen ? snap.services.find((s) => s.provider === screen.service && source(s)) : undefined;
   const page = typeof screen !== "object" ? screen : "network" in screen ? (current ? "network" : "overview") : service ? "service" : "services";
   const empty = networks.length === 0;
+  const words = noNetworks(hadNetworks());
+  // Without the helper there is nothing to add a network to.
+  const add = () => (setup ? go("overview") : setOverlay({ kind: "add" }));
+  // The NetBird app may still carry traffic of its own, and Routes shows it.
+  const bare = empty && !snap.overview.networks.some((n) => n.state === "connected");
   const live = networks.filter((n) => n.state === "connected").length;
   const anyOn = networks.some((n) => n.wanted);
   const overlaps = snap.overview.overlaps.length;
@@ -180,18 +204,19 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     : page === "settings" ? ["Settings", `ZeroHub ${snap.version}`]
     : setup ? ["Setup", first ? `First time on this ${mac ? "Mac" : "PC"}` : "\u00a0"]
     : snap.helper === "starting" || (halted && empty) ? ["Overview", "\u00a0"]
-    : ["Overview", empty ? "No networks yet" : `${live} of ${networks.length}${l.rail ? "" : " networks"} connected`];
+    : ["Overview", empty ? words.subtitle : `${live} of ${networks.length}${l.rail ? "" : " networks"} connected`];
 
   const body: ReactNode =
     page === "network" && current ? <NetworkPage key={current.id} network={current} wide={!l.rail} />
-    : page === "routes" ? <Routes picture={!l.rail} />
+    : (page === "routes" && bare) || (page === "activity" && empty) ? known(snap) && <Blank page={page} add={add} />
+    : page === "routes" ? <Routes picture={!l.rail} overview={() => go("overview")} />
     : page === "activity" ? <Activity networks={networks} rail={l.rail} />
     : page === "services" ? <Services open={(s) => go({ service: s.provider })} />
     : page === "service" && service ? <ServicePage service={service} networks={networks} />
     : page === "settings" ? <Settings />
     : setup ? <Setup done={() => setSetup(false)} />
     : empty && snap.helper !== "ready" ? null
-    : empty ? <Empty add={() => setOverlay({ kind: "add" })} />
+    : empty ? <Empty add={add} />
     : <Overview layout={l} networks={networks} open={(id) => go({ network: id })} review={() => go("routes")} />;
 
   const nav = (id: Page, label: string, Icon: () => ReactNode) => (
@@ -235,7 +260,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
                 </div>
               </NetworkMenu>
             ))}
-            {!l.rail && empty && <div className="faint" style={{ padding: "4px 10px" }}>None yet</div>}
+            {!l.rail && empty && known(snap) && <div className="faint" style={{ padding: "4px 10px" }}>{words.side}</div>}
           </div>
           {nav("settings", "Settings", SettingsIcon)}
         </nav>
@@ -256,6 +281,9 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
               )}
               <div className="dim clip">{subtitle}</div>
             </div>
+            {page === "network" && current && ["off", "connecting", "connected"].includes(current.state) && (
+              <NetworkControl network={current} onConnect={() => signIn(current.id)} onDisconnect={() => run(api.change({ cmd: "disconnect", id: current.id }))} />
+            )}
             {page === "overview" && !empty && !setup && !halted && (
               <div className={`bar lens ${refract}`}>
                 {l.showAll && (

@@ -24,7 +24,10 @@ export interface Backend {
   openConsole(id: string): Promise<void>;
   setSettings(settings: Settings): Promise<void>;
   setLaunchAtLogin(on: boolean): Promise<void>;
-  openMain(): Promise<void>;
+  /** `add`: also asks the main window for its Add dialog. */
+  openMain(add?: boolean): Promise<void>;
+  /** The tray panel asked for the Add dialog. */
+  onAdd(listener: () => void): Promise<() => void>;
   quit(): Promise<void>;
   resizeTray(height: number): Promise<void>;
   ready(): Promise<void>;
@@ -55,7 +58,8 @@ async function tauri(): Promise<Backend> {
     openConsole: (id) => invoke("open_console", { id }),
     setSettings: (settings) => invoke("set_settings", { settings }),
     setLaunchAtLogin: (on) => invoke("set_launch_at_login", { on }),
-    openMain: () => invoke("open_main"),
+    openMain: (add = false) => invoke("open_main", { add }),
+    onAdd: (listener) => listen("add", listener),
     quit: () => invoke("quit"),
     resizeTray: (height) => invoke("resize_tray", { height }),
     ready: () => window.show(),

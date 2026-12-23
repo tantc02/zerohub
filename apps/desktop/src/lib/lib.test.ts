@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { connection, host, rate } from "./format";
 import { firstFreeHue, offeredHues } from "./hues";
 import { canUpdate, newer, older, source } from "./services";
-import type { Service } from "./types";
+import { noPeers, noResources, usualDns } from "./nodata";
+import type { Network, Service } from "./types";
 import { beamCenter, beamPath, DEVICE_HEIGHT, HEAD_HEIGHT, layout, minListHeight } from "./layout";
 
 describe("layout", () => {
@@ -89,5 +90,31 @@ describe("services", () => {
     expect(canUpdate(service)).toBe(false);
     expect(newer(service)).toContain("0.85.2");
     expect(canUpdate({ ...service, choice: "managed" })).toBe(true);
+  });
+});
+
+describe("no data", () => {
+  const peer = { name: "a", ip: "100.64.0.2", link: "direct", latency_ms: 1, since: null, rx_bytes: 0, tx_bytes: 0 } as const;
+  const net = (state: Network["state"], peers: Network["peers"] = [peer]) => ({ name: "Depot", state, peers }) as Network;
+
+  it("shows peers only while connected", () => {
+    expect(noPeers(net("connected"), true)).toBeUndefined();
+    expect(noPeers(net("connected", []), true)?.title).toBe("No peers yet");
+    expect(noPeers(net("connecting"), true)?.title).toBe("Connecting…");
+    expect(noPeers(net("needs_login"), true)?.title).toBe("Not connected");
+    expect(noPeers(net("error"), true)?.title).toBe("Not connected");
+    expect(noPeers(net("off"), true)).toMatchObject({ title: "This network is off", turnOn: true });
+    expect(noPeers(net("off"), false)?.title).toBe("Not connected");
+  });
+
+  it("does not say that a network shares nothing before it is connected", () => {
+    expect(noResources(net("connected"), 0, true)?.title).toBe("No resources");
+    expect(noResources(net("off"), 0, true)?.title).toBe("This network is off");
+    expect(noResources(net("off"), 2, true)).toBeUndefined();
+  });
+
+  it("names the device", () => {
+    expect(usualDns("macos")).toBe("Your Mac’s usual DNS");
+    expect(usualDns("windows")).toBe("Your PC’s usual DNS");
   });
 });

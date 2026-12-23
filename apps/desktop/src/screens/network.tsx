@@ -1,10 +1,12 @@
 import { Tabs } from "radix-ui";
 import { connection, destination, host, ip, isExit, online, rate } from "../lib/format";
+import { noPeers, noResources } from "../lib/nodata";
 import { source } from "../lib/services";
 import type { Network as Net, Options } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Dot, hueStyle, SettingRow, Switch, Tip } from "../ui/controls";
 import { AlertIcon } from "../ui/icons";
+import { Nothing } from "./empty";
 
 const OPTIONS: [keyof Options, string, string][] = [
   ["auto_connect", "Connect when ZeroHub opens", "Starts this network along with the app"],
@@ -25,7 +27,6 @@ function Fact({ name, value }: { name: string; value: string }) {
 }
 
 function Peers({ network: n, wide }: { network: Net; wide: boolean }) {
-  const on = n.state === "connected";
   return (
     <table className="table">
       <thead>
@@ -41,7 +42,7 @@ function Peers({ network: n, wide }: { network: Net; wide: boolean }) {
           <tr key={p.ip}>
             <td style={{ height: 46 }}>
               <div className="row" style={{ gap: 10 }}>
-                <Dot tiny hue={online(p) && on ? n.hue : "gray"} state={online(p) && on} />
+                <Dot tiny hue={online(p) ? n.hue : "gray"} state={online(p)} />
                 <span className="strong clip">{p.name}</span>
               </div>
             </td>
@@ -79,11 +80,17 @@ function ProblemCard({ network: n }: { network: Net }) {
 }
 
 export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean }) {
-  const { api, snap, run, remove, halted } = useApp();
+  const { api, snap, run, signIn, remove, halted } = useApp();
   const service = snap.services.find((s) => s.provider === n.provider);
   const from = service && source(service);
   const on = n.state === "connected";
   const routes = n.routes.filter((r) => !isExit(r));
+  const usable = !halted && service?.choice !== "off";
+  const peers = noPeers(n, usable);
+  const resources = noResources(n, routes.length, usable);
+  const nothing = ({ title, body, turnOn }: { title: string; body: string; turnOn?: boolean }) => (
+    <Nothing title={title} body={body} action={turnOn ? "Turn on" : undefined} onAction={() => signIn(n.id)} />
+  );
   return (
     <div className="page" style={{ gap: 18, ...hueStyle(n.hue) }}>
       <div className="card facts">
@@ -100,9 +107,9 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
           <Tabs.Trigger value="resources">Resources</Tabs.Trigger>
           <Tabs.Trigger value="options">Options</Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content value="peers"><Peers network={n} wide={wide} /></Tabs.Content>
+        <Tabs.Content value="peers">{peers ? nothing(peers) : <Peers network={n} wide={wide} />}</Tabs.Content>
         <Tabs.Content value="resources">
-          {routes.length > 0 && (
+          {resources ? nothing(resources) : (
             <div className="card">
               {routes.map((r) => (
                 <SettingRow key={r.id} name={r.id} note={`${destination(r)}${r.via ? `, through ${r.via}` : ""}`}>

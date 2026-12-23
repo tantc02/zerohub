@@ -2,6 +2,7 @@ import { Select } from "radix-ui";
 import { useEffect, useRef } from "react";
 import type { Backend } from "./lib/api";
 import { rate, status } from "./lib/format";
+import { hadNetworks, known, noNetworks } from "./lib/nodata";
 import type { Network, Snapshot } from "./lib/types";
 import { useExits } from "./screens/routes";
 import { AppProvider } from "./ui/app";
@@ -37,6 +38,7 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
   const networks = snap.overview.networks.filter((n) => n.managed);
   const body = useRef<HTMLDivElement>(null);
   const mac = snap.platform === "macos";
+  const empty = networks.length === 0;
   const anyOn = networks.some((n) => n.wanted);
   const run = (work: Promise<unknown>) => void work.catch((e: unknown) => console.error(e));
   const signIn = (id: string) => run(api.connect(id));
@@ -54,7 +56,7 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(mac ? e.metaKey : e.ctrlKey)) return;
-      const action = { o: api.openMain, q: api.quit }[e.key.toLowerCase()];
+      const action = { o: () => api.openMain(), q: api.quit }[e.key.toLowerCase()];
       if (action) {
         e.preventDefault();
         run(action());
@@ -69,14 +71,21 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
       <div className="tray" ref={body}>
         <div className="tint" />
         <div className="tray-body">
-          <div className="row" style={{ justifyContent: "space-between", padding: "0 6px 10px 10px" }}>
+          {empty && known(snap) && (
+            <div style={{ padding: "0 10px 8px" }}>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{noNetworks(hadNetworks()).tray}</div>
+              <div className="dim pretty" style={{ marginTop: 2 }}>Add one, and you can turn it on and off from here.</div>
+              <Button kind="primary" style={{ marginTop: 12 }} onClick={() => run(api.openMain(true))}>Add network</Button>
+            </div>
+          )}
+          {!empty && <div className="row" style={{ justifyContent: "space-between", padding: "0 6px 10px 10px" }}>
             <span style={{ fontWeight: 600, fontSize: 14 }}>
               {networks.filter((n) => n.state === "connected").length} of {networks.length} connected
             </span>
-            <Button disabled={networks.length === 0 || halted} onClick={() => run(api.change({ cmd: anyOn ? "disconnect_all" : "connect_all" }))}>
+            <Button disabled={halted} onClick={() => run(api.change({ cmd: anyOn ? "disconnect_all" : "connect_all" }))}>
               {anyOn ? "Disconnect all" : "Connect all"}
             </Button>
-          </div>
+          </div>}
           <div className="tray-nets">
             {networks.map((n) => (
               <div key={n.id} className="tray-net">
@@ -89,10 +98,10 @@ export function TrayPanel({ api, snap }: { api: Backend; snap: Snapshot }) {
               </div>
             ))}
           </div>
-          <div style={{ height: 1, margin: "8px 10px", background: "var(--line)" }} />
-          <ExitNode />
+          {(!empty || known(snap)) && <div style={{ height: 1, margin: "8px 10px", background: "var(--line)" }} />}
+          {!empty && <ExitNode />}
           <button type="button" className="nav" onClick={() => run(api.openMain())}><span className="grow">Open ZeroHub</span><span className="dim">{mac ? "⌘O" : "Ctrl+O"}</span></button>
-          <button type="button" className="nav" onClick={() => run(api.quit())}><span className="grow">Quit and disconnect</span><span className="dim">{mac ? "⌘Q" : "Ctrl+Q"}</span></button>
+          <button type="button" className="nav" onClick={() => run(api.quit())}><span className="grow">{empty ? "Quit ZeroHub" : "Quit and disconnect"}</span><span className="dim">{mac ? "⌘Q" : "Ctrl+Q"}</span></button>
         </div>
       </div>
     </AppProvider>

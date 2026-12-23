@@ -1,8 +1,10 @@
 import { destination, isExit, status } from "../lib/format";
 import { HUES } from "../lib/hues";
+import { usualDns } from "../lib/nodata";
 import type { ExitChoice, Network, Overlap } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Dot, RadioList, Segments } from "../ui/controls";
+import { Nothing } from "./empty";
 
 const mix = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
 
@@ -59,7 +61,7 @@ export function useExits() {
   };
 }
 
-export function Routes({ picture }: { picture: boolean }) {
+export function Routes({ picture, overview }: { picture: boolean; overview: () => void }) {
   const { snap } = useApp();
   const { networks, overlaps } = snap.overview;
   const live = networks.filter((n) => n.state === "connected");
@@ -72,12 +74,19 @@ export function Routes({ picture }: { picture: boolean }) {
     }),
     ...(n.address ? [{ key: n.id, to: subnet(n.address), what: `${n.name} peers`, n, sub: n.interface ?? "" }] : []),
   ]);
+  const dns = live.flatMap((n) => n.dns.map((d) => ({ ...d, n })));
   return (
     <div className="page">
       {overlaps.map((o) => <OverlapCard key={o.range} overlap={o} networks={networks} picture={picture} />)}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 28, alignItems: "flex-start" }}>
         <section style={{ flex: "999 1 380px", minWidth: 0 }}>
-          <table className="table">
+          {live.length === 0 && (
+            <Nothing
+              title="No network is on" body="Turn one on to see which traffic goes through it. For now, everything goes out directly."
+              action="Go to Overview" onAction={overview}
+            />
+          )}
+          {rows.length > 0 && <table className="table">
             <thead><tr><th scope="col" style={{ width: "48%" }}>Destination</th><th scope="col" style={{ width: "52%" }}>Sent through</th></tr></thead>
             <tbody>
               {rows.map((r) => (
@@ -93,7 +102,7 @@ export function Routes({ picture }: { picture: boolean }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table>}
         </section>
         <section style={{ flex: "1 1 288px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           <div>
@@ -107,13 +116,14 @@ export function Routes({ picture }: { picture: boolean }) {
           <div>
             <h2 style={{ marginBottom: 8, fontSize: 13, fontWeight: 600 }}>DNS</h2>
             <div className="card">
-              {live.flatMap((n) => n.dns.map((d) => (
+              {dns.length === 0 && <div className="choice dim">{usualDns(snap.platform)}</div>}
+              {dns.map(({ n, ...d }) => (
                 <div key={`${n.id} ${d.domain}`} className="choice" title={status(n)}>
                   <Dot tiny hue={n.hue} state />
                   <span className="grow clip">{d.domain}</span>
                   <span className="small faint">{d.server}</span>
                 </div>
-              )))}
+              ))}
             </div>
           </div>
         </section>

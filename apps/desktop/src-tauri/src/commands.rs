@@ -281,8 +281,11 @@ pub async fn set_launch_at_login(app: AppHandle, on: bool) -> Result<()> {
 }
 
 #[tauri::command]
-pub fn open_main(app: AppHandle) {
+pub fn open_main(app: AppHandle, add: bool) {
     window::show_main(&app);
+    if add {
+        let _ = tauri::Emitter::emit_to(&app, "main", "add", ());
+    }
 }
 
 #[tauri::command]

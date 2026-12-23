@@ -1,7 +1,9 @@
 // Made-up data for working on the interface in a browser: `pnpm dev`, then for example
 // http://127.0.0.1:5317/?platform=windows&theme=dark&count=15&window=tray
-// sample=errors|helper, setup=found|fresh|denied|old, netbird=official|own|old|ancient|managed|update|none|off|full. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
+// sample=errors|helper, setup=found|fresh|denied|old, netbird=official|own|old|ancient|managed|update|none|off|full,
+// sample=alloff|bare|removed, import=none. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
 import type { Backend } from "../lib/api";
+import { rememberNetworks } from "../lib/nodata";
 import type { AddError, Change, Hue, Network, Outcome, Service, Snapshot } from "../lib/types";
 
 const NAMES: [string, Hue][] = [
@@ -58,7 +60,7 @@ export function mock(): Backend {
   const networks = Array.from({ length: Number(query.get("count") ?? 5) }, (_, i) => network(i));
   let snap: Snapshot = {
     platform: query.get("platform") === "windows" ? "windows" : "macos", version: "0.1.0", helper: "ready", services: [netbird(query.get("platform") !== "windows", query.get("netbird") ?? "official")], launch_at_login: false,
-    reduce_transparency: false, importable: ["Office", "Personal"],
+    reduce_transparency: false, importable: query.get("import") === "none" ? [] : ["Office", "Personal"],
     settings: {
       theme: (query.get("theme") as "dark") ?? "light", material: (query.get("material") as "solid") ?? "regular", density: "comfortable",
       refraction: true, tray: true, notify: true,
@@ -85,6 +87,16 @@ export function mock(): Backend {
     networks[1] = { ...networks[1]!, ...broken, problem: "stopped", error: "the client ended twice within a minute" };
     snap = { ...snap, overview: { ...snap.overview, overlaps: [] } };
   }
+  if (query.get("sample") === "alloff") {
+    const off = snap.overview.networks.map((n) => ({ ...n, state: "off" as const, wanted: false, address: null, peers: [], routes: [], dns: [] }));
+    snap = { ...snap, overview: { ...snap.overview, networks: off, overlaps: [] } };
+  }
+  // The first network is new and has nothing to show.
+  if (query.get("sample") === "bare") networks[0] = { ...networks[0]!, peers: [], routes: [] };
+  if (query.get("sample") === "removed") {
+    rememberNetworks();
+    snap = { ...snap, overview: { ...snap.overview, networks: [], overlaps: [], events: [] } };
+  } else localStorage.clear();
   let denials = setup === "denied" ? 1 : 0;
   const admin = async (change: Partial<Snapshot>): Promise<Outcome> => {
     await new Promise((done) => setTimeout(done, 300));
@@ -146,6 +158,7 @@ export function mock(): Backend {
     setSettings: async (settings) => update({ settings }),
     setLaunchAtLogin: async (on) => update({ launch_at_login: on }),
     openMain: nothing,
+    onAdd: async () => () => {},
     quit: nothing,
     resizeTray: nothing,
     ready: nothing,
