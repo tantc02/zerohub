@@ -83,13 +83,20 @@ A login can take half a minute, so it gives way to a newer order such as Disconn
 NetBird switches on every route it receives, exit nodes included. Before each connect the helper
 therefore writes `deselect_all` to the daemon's state, and then selects what the arbiter allows:
 
-1. A range offered by several networks goes to the one the user chose, else to the one connected
-   first. The installed NetBird client always wins, because ZeroHub does not control it.
+1. A range that the installed NetBird client uses stays with it, because ZeroHub does not control it.
 2. An exit node is used only if chosen, and only one.
-3. When the winner disconnects, the next network takes over.
 
-Two networks whose own address ranges overlap cannot be connected together. NetBird picks a random
-/16 out of 64, so this is rare; an administrator can change the range.
+Networks that ZeroHub manages are never on together if they share addresses, because a packet could
+not tell which one it is for. Addresses are the network's own range and every route, except exit
+nodes and routes the user switched off. The helper enforces this, the app only asks:
+
+- It remembers what each network reached (`Network::reach`), so it can compare networks that are off.
+- `Connect` is refused while such a network is on, unless its id is in `switch`. The app asks first.
+- Addresses that are not known yet show up after connecting. The network that connected or changed
+  last is turned off again, never the one that was there before. So the administrators of one
+  network cannot turn off another.
+- "Connect all" goes through the list from the top and skips what does not fit.
+- A network that reconnects keeps its addresses. One that waits for a sign-in does not.
 
 ## DNS
 

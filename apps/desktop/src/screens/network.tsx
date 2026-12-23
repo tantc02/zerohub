@@ -6,6 +6,7 @@ import type { Network as Net, Options } from "../lib/types";
 import { useApp } from "../ui/app";
 import { Button, Dot, hueStyle, SettingRow, Switch, Tip } from "../ui/controls";
 import { AlertIcon } from "../ui/icons";
+import { HeldCard } from "./clash";
 import { Nothing } from "./empty";
 
 const OPTIONS: [keyof Options, string, string][] = [
@@ -101,6 +102,7 @@ export function NetworkPage({ network: n, wide }: { network: Net; wide: boolean 
         <Fact name="Traffic" value={on ? `↓ ${rate(n.rx_rate)} ↑ ${rate(n.tx_rate)}` : "–"} />
       </div>
       {n.state === "error" && <ProblemCard network={n} />}
+      {!halted && <HeldCard network={n} />}
       <Tabs.Root defaultValue="peers" className="tab">
         <Tabs.List className="tabs" aria-label="Network">
           <Tabs.Trigger value="peers">Peers</Tabs.Trigger>

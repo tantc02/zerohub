@@ -44,13 +44,13 @@ export const ChevronIcon = () => (
   </svg>
 );
 export const OverlapIcon = () => (
-  <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--warn)" strokeWidth="1.7">
+  <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--tx2)" strokeWidth="1.7" style={{ flex: "none" }}>
     <circle cx="7.5" cy="10" r="5.5" />
     <circle cx="12.5" cy="10" r="5.5" />
   </svg>
 );
-export const AlertIcon = () => (
-  <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="var(--danger)" strokeWidth="1.7" strokeLinecap="round" style={{ flex: "none" }}>
+export const AlertIcon = ({ warn }: { warn?: boolean }) => (
+  <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" stroke={warn ? "var(--warn)" : "var(--danger)"} strokeWidth="1.7" strokeLinecap="round" style={{ flex: "none" }}>
     <circle cx="10" cy="10" r="8" />
     <path d="M10 6v4.5M10 13.7v.1" />
   </svg>

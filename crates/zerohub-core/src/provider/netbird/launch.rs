@@ -122,6 +122,7 @@ mod tests {
             options: Options::default(),
             disabled_routes: Default::default(),
             enabled: true,
+            reach: None,
         }
     }
 

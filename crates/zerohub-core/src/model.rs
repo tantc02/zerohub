@@ -145,6 +145,18 @@ pub struct Network {
     pub disabled_routes: BTreeSet<String>,
     /// The user wants this network connected.
     pub enabled: bool,
+    /// What it reached when it was last connected. None before the first time.
+    #[serde(default)]
+    pub reach: Option<Reach>,
+}
+
+/// The addresses behind a network. Remembered, so that networks can be compared before they connect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reach {
+    /// The network's own range, where its peers are.
+    pub overlay: IpNet,
+    /// By route id, without exit nodes.
+    pub routes: BTreeMap<String, IpNet>,
 }
 
 /// Choices that concern several networks.
@@ -152,8 +164,6 @@ pub struct Network {
 #[serde(default)]
 pub struct Preferences {
     pub exit: Option<ExitChoice>,
-    /// For a range several networks offer: the network that gets the traffic.
-    pub winners: BTreeMap<IpNet, String>,
     /// Missing until the user or the first setup chose one.
     pub choices: BTreeMap<Provider, Choice>,
 }
@@ -293,15 +303,30 @@ pub struct NetworkView {
     pub warnings: Vec<String>,
 }
 
-/// A range that several connected networks offer.
+/// A range that networks offer although the installed client uses it. ZeroHub cannot change that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overlap {
     pub range: IpNet,
-    /// Ids of the networks, in the order they connected.
+    /// Ids of the networks that go without it.
     pub networks: Vec<String>,
-    pub winner: String,
-    /// False when the installed client is involved: ZeroHub cannot change its routes.
-    pub can_choose: bool,
+}
+
+/// Two networks that use the same addresses, so only one of them can be on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clash {
+    pub networks: [String; 2],
+    /// The shared ranges, the first few.
+    pub ranges: Vec<IpNet>,
+}
+
+/// A network that is off because of others.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptOff {
+    pub network: String,
+    /// The networks that were on.
+    pub by: Vec<String>,
+    /// It had connected before its addresses were known. Otherwise it was skipped.
+    pub turned_off: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,6 +350,9 @@ pub struct Overview {
     pub services: Vec<ServiceState>,
     pub networks: Vec<NetworkView>,
     pub overlaps: Vec<Overlap>,
+    pub clashes: Vec<Clash>,
+    /// Until the user has seen it or connects something.
+    pub kept_off: Vec<KeptOff>,
     pub exit: Option<ExitChoice>,
     /// Newest first.
     pub events: Vec<Event>,
@@ -357,6 +385,9 @@ pub enum Request {
         id: String,
         #[serde(default)]
         setup_key: Option<String>,
+        /// Networks the user agreed to turn off for this one. Refused if another one is in the way.
+        #[serde(default)]
+        switch: Vec<String>,
     },
     Disconnect {
         id: String,
@@ -379,9 +410,9 @@ pub enum Request {
     SetExit {
         exit: Option<ExitChoice>,
     },
-    SetWinner {
-        range: IpNet,
-        id: String,
+    /// The user has read why these networks are off.
+    Dismiss {
+        networks: Vec<String>,
     },
     /// Changes what carries the networks of one kind. Restarts them.
     Use {
@@ -481,8 +512,11 @@ mod tests {
     #[test]
     fn preferences_survive_json() {
         let mut p = Preferences::default();
-        p.winners.insert("10.0.0.0/8".parse().unwrap(), "a".into());
+        p.exit = Some(ExitChoice { network: "a".into(), route: "b".into() });
         p.choices.insert(Provider::Netbird, Choice::Installed);
-        assert_eq!(serde_json::from_str::<Preferences>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
+        let text = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<Preferences>(&text).unwrap(), p);
+        let old = text.replacen('{', r#"{"winners":{"10.0.0.0/8":"a"},"#, 1);
+        assert_eq!(serde_json::from_str::<Preferences>(&old).unwrap(), p, "a choice of the first version is ignored");
     }
 }

@@ -1,6 +1,7 @@
 import { Dialog, Toast } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Backend } from "./lib/api";
+import { rivals } from "./lib/clash";
 import { host, status, time } from "./lib/format";
 import { layout } from "./lib/layout";
 import { hadNetworks, known, noNetworks, rememberNetworks } from "./lib/nodata";
@@ -8,6 +9,7 @@ import { device, NAMES, needsSetup, source } from "./lib/services";
 import type { Network, Service, Snapshot } from "./lib/types";
 import { Activity } from "./screens/activity";
 import { AddNetwork, WaitForLogin } from "./screens/add";
+import { KeptOffCard, Switching } from "./screens/clash";
 import { Blank, Empty } from "./screens/empty";
 import { NetworkPage } from "./screens/network";
 import { Overview } from "./screens/overview";
@@ -110,6 +112,8 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const [overlay, setOverlay] = useState<Overlay>();
   const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState<string>();
+  /** A network that others have to turn off for. */
+  const [switching, setSwitching] = useState<string>();
   /** On their way out: leaving a network can take a few seconds. */
   const [removed, setRemoved] = useState<string[]>([]);
   const networks = useMemo(() => snap.overview.networks.filter((n) => n.managed && !removed.includes(n.id)), [snap, removed]);
@@ -157,6 +161,8 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const run = (work: Promise<unknown>) => void work.catch((e: unknown) => console.error(e));
   const signIn = (id: string) => {
     dismiss(id);
+    const network = networks.find((n) => n.id === id);
+    if (network && rivals(snap.overview, network).length > 0) return setSwitching(id);
     run(api.connect(id).then((opened) => opened && setOverlay({ kind: "wait", id, added: false })));
   };
   const cancelWait = () => {
@@ -191,7 +197,6 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const bare = empty && !snap.overview.networks.some((n) => n.state === "connected");
   const live = networks.filter((n) => n.state === "connected").length;
   const anyOn = networks.some((n) => n.wanted);
-  const overlaps = snap.overview.overlaps.length;
 
   const [title, subtitle]: [string, string] =
     page === "network" && current ? [current.name, `${status(current)}, ${host(current.management_url)}`]
@@ -209,7 +214,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
   const body: ReactNode =
     page === "network" && current ? <NetworkPage key={current.id} network={current} wide={!l.rail} />
     : (page === "routes" && bare) || (page === "activity" && empty) ? known(snap) && <Blank page={page} add={add} />
-    : page === "routes" ? <Routes picture={!l.rail} overview={() => go("overview")} />
+    : page === "routes" ? <Routes overview={() => go("overview")} />
     : page === "activity" ? <Activity networks={networks} rail={l.rail} />
     : page === "services" ? <Services open={(s) => go({ service: s.provider })} />
     : page === "service" && service ? <ServicePage service={service} networks={networks} />
@@ -217,16 +222,13 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
     : setup ? <Setup done={() => setSetup(false)} />
     : empty && snap.helper !== "ready" ? null
     : empty ? <Empty add={add} />
-    : <Overview layout={l} networks={networks} open={(id) => go({ network: id })} review={() => go("routes")} />;
+    : <Overview layout={l} networks={networks} open={(id) => go({ network: id })} />;
 
   const nav = (id: Page, label: string, Icon: () => ReactNode) => (
     <Tip key={id} text={l.rail ? label : undefined}>
       <button type="button" className="nav" aria-label={label} aria-current={page === id || (id === "services" && page === "service") ? "page" : undefined} onClick={() => go(id)}>
         <Icon />
         {!l.rail && <span className="grow">{label}</span>}
-        {id === "routes" && overlaps > 0 && (
-          <span className="badge" role="img" aria-label={`${overlaps} ${overlaps === 1 ? "overlap" : "overlaps"}`}>{overlaps}</span>
-        )}
       </button>
     </Tip>
   );
@@ -296,6 +298,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
             )}
           </header>
           {halted && <HelperStopped api={api} mac={mac} run={run} />}
+          {!halted && !setup && page !== "overview" && !empty && <KeptOffCard />}
           {body}
         </main>
       </div>
@@ -311,6 +314,7 @@ export function MainWindow({ api, snap }: { api: Backend; snap: Snapshot }) {
           </Dialog.Overlay>
         </Dialog.Portal>
       </Dialog.Root>
+      <Switching network={networks.find((n) => n.id === switching)} close={() => setSwitching(undefined)} />
       <RemoveNetwork network={networks.find((n) => n.id === asking)} close={() => setAsking(undefined)} remove={remove} />
       {networks.filter((n) => expired[n.id] && n.state === "needs_login").map((n) => (
         <Toast.Root key={n.id} className="toast sheet" duration={Infinity} onOpenChange={(open) => !open && dismiss(n.id)}>

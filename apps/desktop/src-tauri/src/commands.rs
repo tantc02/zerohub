@@ -32,12 +32,12 @@ pub enum Change {
     SetOptions { id: String, options: Options },
     SetRoute { id: String, route: String, enabled: bool },
     SetExit { exit: Option<ExitChoice> },
-    SetWinner { range: String, id: String },
+    Dismiss { networks: Vec<String> },
 }
 
 impl Change {
-    fn request(self) -> Result<Request> {
-        Ok(match self {
+    fn request(self) -> Request {
+        match self {
             Self::Disconnect { id } => Request::Disconnect { id },
             Self::Rename { id, name } => Request::Rename { id, name },
             Self::ConnectAll => Request::ConnectAll { auto_only: false },
@@ -45,8 +45,8 @@ impl Change {
             Self::SetOptions { id, options } => Request::SetOptions { id, options },
             Self::SetRoute { id, route, enabled } => Request::SetRoute { id, route, enabled },
             Self::SetExit { exit } => Request::SetExit { exit },
-            Self::SetWinner { range, id } => Request::SetWinner { range: range.parse().map_err(|_| "invalid range")?, id },
-        })
+            Self::Dismiss { networks } => Request::Dismiss { networks },
+        }
     }
 }
 
@@ -148,7 +148,7 @@ pub async fn snapshot(app: AppHandle) -> Snapshot {
 
 #[tauri::command]
 pub async fn change(app: AppHandle, change: Change) -> Result<()> {
-    ask(&app, change.request()?).await.map(drop)
+    ask(&app, change.request()).await.map(drop)
 }
 
 /// The field of the dialog an error belongs to.
@@ -187,7 +187,7 @@ pub async fn add_network(app: AppHandle, network: NewNetwork) -> std::result::Re
     };
     let id = network.id;
     app.state::<AppState>().fresh().insert(id.clone());
-    let connected = match helper::call(Request::Connect { id: id.clone(), setup_key }).await {
+    let connected = match helper::call(Request::Connect { id: id.clone(), setup_key, switch: vec![] }).await {
         Ok(Response::Network { network }) => open_login(&app, &network).map_err(AddError::Other),
         Ok(_) => Err(AddError::Other("unexpected answer from the helper".into())),
         Err(e) => Err(e.into()),
@@ -208,12 +208,12 @@ pub async fn import_profiles(app: AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn connect(app: AppHandle, id: String) -> Result<bool> {
+pub async fn connect(app: AppHandle, id: String, off: Vec<String>) -> Result<bool> {
     // A login that already waits is opened again instead of being replaced.
     if let Ok(true) = network(&app, &id).and_then(|n| open_login(&app, &n)) {
         return Ok(true);
     }
-    match ask(&app, Request::Connect { id, setup_key: None }).await? {
+    match ask(&app, Request::Connect { id, setup_key: None, switch: off }).await? {
         Response::Network { network } => open_login(&app, &network),
         _ => Ok(false),
     }

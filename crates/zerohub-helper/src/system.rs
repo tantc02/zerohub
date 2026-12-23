@@ -32,7 +32,9 @@ async fn observe(shared: &Shared, session: Attached) -> Attached {
             let mut board = shared.board();
             match offer {
                 // Never refused, the arbiter knows it is not ours.
-                Some(offer) => drop(board.arbiter.join(offer)),
+                Some(offer) => {
+                    let _ = board.arbiter.join(offer);
+                }
                 None => board.arbiter.leave(SYSTEM_ID),
             }
             board.views.insert(SYSTEM_ID.into(), view);

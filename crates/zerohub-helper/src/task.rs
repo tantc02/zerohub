@@ -8,13 +8,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
-use zerohub_core::arbiter::Offer;
+use zerohub_core::arbiter::{Offer, Refusal};
 use zerohub_core::dns::{DnsPlan, resolver_address};
 use zerohub_core::model::{DnsRule, Fault, Network, NetworkView, Peer, Problem, State};
 use zerohub_core::provider::{Binary, Endpoint, Engine, LaunchSpec, LoginOutcome, Mode, Session, Snapshot, engine};
 
 use crate::hostdns;
-use crate::manager::Shared;
+use crate::manager::{SHOWN, Shared};
 
 const TICK: Duration = Duration::from_secs(2);
 /// While connecting, so that routes and DNS follow quickly.
@@ -230,7 +230,12 @@ impl Task {
     }
 
     fn publish(&self) {
-        self.shared.board().publish(NetworkView { wanted: self.wanted, ..self.view.clone() });
+        let mut board = self.shared.board();
+        if !self.wanted || self.view.state == State::NeedsLogin {
+            // Its addresses are free for others.
+            board.arbiter.leave(&self.net.id);
+        }
+        board.publish(NetworkView { wanted: self.wanted, ..self.view.clone() });
     }
 
     /// The view of this network without anything that comes from a connection.
@@ -455,17 +460,35 @@ impl Task {
             name: self.net.name.clone(),
             managed: true,
             overlay,
-            routes: snap.routes.clone(),
+            routes: if self.net.options.accept_routes { snap.routes.clone() } else { vec![] },
             disabled_routes: self.net.disabled_routes.clone(),
             domains: snap.domains.clone(),
         };
-        let joined = self.shared.board().arbiter.join(offer);
-        if let Err(conflict) = joined {
-            self.release().await;
-            let _ = session.down().await;
-            self.wanted = false;
-            self.fail(Problem::Other, conflict);
-            return;
+        let joined = {
+            let mut board = self.shared.board();
+            let reach = offer.reach();
+            if board.reaches.get(&offer.id) != Some(&reach) {
+                board.reaches.insert(offer.id.clone(), reach);
+                self.shared.changed.notify_one();
+            }
+            board.arbiter.join(offer)
+        };
+        match joined {
+            Ok(()) => {}
+            Err(Refusal::Clash { by, ranges }) => {
+                self.stop(false).await;
+                let ranges: Vec<_> = ranges.iter().take(SHOWN).map(ToString::to_string).collect();
+                self.shared.board().keep_off(&self.net.id, by, &ranges, Some(self.view.clone()));
+                self.shared.changed.notify_one();
+                return;
+            }
+            Err(Refusal::Installed(conflict)) => {
+                self.release().await;
+                let _ = session.down().await;
+                self.wanted = false;
+                self.fail(Problem::Other, conflict);
+                return;
+            }
         }
         self.measure(&snap.peers);
         if self.view.state != State::Connected {
@@ -563,7 +586,10 @@ impl Task {
                 Err(e) => eprintln!("{}: remove DNS rules: {e:#}", self.net.id),
             }
         }
-        self.shared.board().arbiter.leave(&self.net.id);
+        {
+            let mut board = self.shared.board();
+            if self.wanted { board.arbiter.hold(&self.net.id) } else { board.arbiter.leave(&self.net.id) }
+        }
         self.traffic = None;
         self.view = NetworkView {
             state: self.view.state,

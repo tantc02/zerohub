@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import type { Network } from "../lib/types";
 import { Button } from "../ui/controls";
 
-/** Asks before something is taken away. Focus starts on Cancel, which AlertDialog does on its own. */
-export function Confirm(props: { open: boolean; close: () => void; title: string; action: string; run: () => void; children: ReactNode }) {
+/** Asks before something is taken away or turned off. Focus starts on Cancel, which AlertDialog does on its own. */
+export function Confirm(props: { open: boolean; close: () => void; title: string; action: string; kind?: "destructive" | "primary"; run: () => void; children: ReactNode }) {
   return (
     <AlertDialog.Root open={props.open} onOpenChange={(open) => !open && props.close()}>
       <AlertDialog.Portal>
@@ -14,7 +14,7 @@ export function Confirm(props: { open: boolean; close: () => void; title: string
             <AlertDialog.Description asChild><div className="dim pretty">{props.children}</div></AlertDialog.Description>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 22 }}>
               <AlertDialog.Cancel asChild><Button>Cancel</Button></AlertDialog.Cancel>
-              <AlertDialog.Action asChild><Button kind="destructive" onClick={props.run}>{props.action}</Button></AlertDialog.Action>
+              <AlertDialog.Action asChild><Button kind={props.kind ?? "destructive"} onClick={props.run}>{props.action}</Button></AlertDialog.Action>
             </div>
           </AlertDialog.Content>
         </AlertDialog.Overlay>

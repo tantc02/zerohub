@@ -1,12 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { all, held, rivals } from "../lib/clash";
 import { ip, peerCount, rate, subline } from "../lib/format";
 import { HUES } from "../lib/hues";
 import { BEAMS_WIDTH, beamCenter, beamPath, DEVICE_HEIGHT, HEAD_HEIGHT, type Layout, minListHeight, type Scroll } from "../lib/layout";
 import type { Network } from "../lib/types";
 import { useApp } from "../ui/app";
-import { Button, Dot, NetworkControl } from "../ui/controls";
-import { DeviceIcon, OverlapIcon } from "../ui/icons";
+import { Dot, NetworkControl } from "../ui/controls";
+import { DeviceIcon } from "../ui/icons";
 import { NetworkMenu } from "../ui/menu";
+import { KeptOffCard } from "./clash";
 
 function Beam({ network: n, path, dense }: { network: Network; path: string; dense: boolean }) {
   const on = n.state === "connected";
@@ -22,13 +24,12 @@ function Beam({ network: n, path, dense }: { network: Network; path: string; den
   );
 }
 
-export function Overview({ layout: l, networks, open, review }: {
+export function Overview({ layout: l, networks, open }: {
   layout: Layout;
   networks: Network[];
   open: (id: string) => void;
-  review: () => void;
 }) {
-  const { api, snap, run, signIn } = useApp();
+  const { api, snap, run, signIn, halted } = useApp();
   const list = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState<Scroll>({ top: 0, view: 0, full: 0 });
   const measure = useCallback(() => {
@@ -47,9 +48,6 @@ export function Overview({ layout: l, networks, open, review }: {
   const over = scroll.full - scroll.view > 2;
   const more = over && scroll.top < scroll.full - scroll.view - 2;
   const center = beamCenter(networks.length, l.rowHeight, scroll);
-  const overlap = snap.overview.overlaps[0];
-  const name = (id: string) => snap.overview.networks.find((n) => n.id === id)?.name ?? id;
-  const loser = overlap?.networks.find((id) => id !== overlap.winner);
   const refract = snap.settings.refraction && snap.platform === "windows";
   const two = !l.dense;
 
@@ -82,16 +80,18 @@ export function Overview({ layout: l, networks, open, review }: {
             <tbody>
               {networks.map((n) => {
                 const on = n.state === "connected";
+                const others = halted ? [] : rivals(snap.overview, n);
+                const note = held(others);
                 return (
                   <NetworkMenu key={n.id} network={n}>
                     <tr>
                       <th scope="row" style={{ height: l.rowHeight }}>
-                        <button type="button" onClick={() => open(n.id)} style={{ textAlign: "left", display: "block", maxWidth: "100%" }}>
+                        <button type="button" title={note && `Can’t run with ${all(others)}`} onClick={() => open(n.id)} style={{ textAlign: "left", display: "block", maxWidth: "100%" }}>
                           <span className="row" style={{ gap: 9, fontWeight: 600 }}>
                             {!l.beams && <Dot hue={n.hue} state={n.state} />}
                             <span className="clip">{n.name}</span>
                           </span>
-                          {two && <span className={`small clip ${n.state === "error" ? "bad" : "dim"}`} style={{ display: "block", fontWeight: 400 }}>{subline(n)}</span>}
+                          {two && <span className={`small clip ${n.state === "error" ? "bad" : "dim"}`} style={{ display: "block", fontWeight: 400 }}>{note ?? subline(n)}</span>}
                         </button>
                       </th>
                       {l.showAddress && (
@@ -102,10 +102,10 @@ export function Overview({ layout: l, networks, open, review }: {
                       )}
                       {l.showPeers && <td>{on ? peerCount(n) : "–"}</td>}
                       <td>
-                        <div style={{ display: "flex", flexDirection: two ? "column" : "row", columnGap: 10, alignItems: "baseline", whiteSpace: "nowrap" }}>
+                        {!two && note ? <div className="small dim clip" title={`Can’t run with ${all(others)}`} style={{ marginRight: -44 }}>{note}</div> : <div style={{ display: "flex", flexDirection: two ? "column" : "row", columnGap: 10, alignItems: "baseline", whiteSpace: "nowrap" }}>
                           <span>{on ? `↓ ${rate(n.rx_rate)}` : "–"}</span>
                           {on && <span className="small faint">↑ {rate(n.tx_rate)}</span>}
-                        </div>
+                        </div>}
                       </td>
                       <td>
                         <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -123,20 +123,7 @@ export function Overview({ layout: l, networks, open, review }: {
           </table>
         </div>
       </div>
-      {overlap && loser && (
-        <div className="card overlap">
-          <OverlapIcon />
-          <div className="grow">
-            <div style={{ fontWeight: 600 }}>Two networks both offer {overlap.range}</div>
-            {l.showCardText && (
-              <div className="dim">
-                Traffic for that range goes to {name(overlap.winner)}. {name(loser)} can’t receive it until you switch.
-              </div>
-            )}
-          </div>
-          <Button onClick={review}>Review route</Button>
-        </div>
-      )}
+      {!halted && <KeptOffCard below />}
     </>
   );
 }

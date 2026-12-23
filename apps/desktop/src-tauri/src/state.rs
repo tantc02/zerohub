@@ -161,7 +161,7 @@ fn halted(last: Overview) -> Overview {
     }
 }
 
-/// What deserves a notification: a login that expired and a range that began to overlap.
+/// What deserves a notification: a login that expired and a network that could not stay on.
 fn news(old: &Overview, new: &Overview) -> Vec<(String, String)> {
     let name = |id: &str| new.networks.iter().find(|n| n.id == id).map_or("NetBird", |n| &n.name).to_owned();
     let expired = new.networks.iter().filter(|n| {
@@ -170,12 +170,13 @@ fn news(old: &Overview, new: &Overview) -> Vec<(String, String)> {
             && n.login_url.is_none()
             && old.networks.iter().any(|o| o.id == n.id && matches!(o.state, NetworkState::Connected))
     });
-    let overlaps = new.overlaps.iter().filter(|o| old.overlaps.iter().all(|p| p.range != o.range));
+    let turned_off = new.kept_off.iter().filter(|k| k.turned_off && !old.kept_off.contains(k));
     expired
         .map(|n| (format!("{} needs you to sign in", n.name), "Your session expired.".to_owned()))
-        .chain(overlaps.map(|o| {
-            let text = format!("Traffic for that range goes to {}.", name(&o.winner));
-            (format!("Two networks both offer {}", o.range), text)
+        .chain(turned_off.map(|k| {
+            let others = if let [other] = &k.by[..] { name(other) } else { format!("{} networks", k.by.len()) };
+            let text = format!("It uses the same addresses as {others}, so they can’t be on together.");
+            (format!("{} was turned off", name(&k.network)), text)
         }))
         .collect()
 }
@@ -204,7 +205,7 @@ pub fn watch(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zerohub_core::model::{NetworkView, Overlap};
+    use zerohub_core::model::{KeptOff, NetworkView};
 
     #[test]
     fn a_stopped_helper_leaves_the_list() {
@@ -232,14 +233,14 @@ mod tests {
         let (on, expired) = (view(NetworkState::Connected), view(NetworkState::NeedsLogin));
         assert_eq!(news(&on, &expired).len(), 1);
         assert!(news(&expired, &expired).is_empty());
-        let mut overlap = on.clone();
-        overlap.overlaps.push(Overlap {
-            range: "10.0.0.0/8".parse().unwrap(),
-            networks: vec!["a".into(), "b".into()],
-            winner: "a".into(),
-            can_choose: true,
-        });
-        assert_eq!(news(&on, &overlap)[0].1, "Traffic for that range goes to A.");
-        assert!(news(&overlap, &overlap).is_empty());
+        let kept = |turned_off| Overview {
+            kept_off: vec![KeptOff { network: "a".into(), by: vec!["b".into(), "c".into()], turned_off }],
+            ..on.clone()
+        };
+        let text = &news(&on, &kept(true))[0];
+        assert_eq!(text.0, "A was turned off");
+        assert!(text.1.contains("as 2 networks,"));
+        assert!(news(&kept(true), &kept(true)).is_empty());
+        assert!(news(&on, &kept(false)).is_empty(), "the user is looking at the app then");
     }
 }

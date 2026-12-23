@@ -1,7 +1,7 @@
 // Made-up data for working on the interface in a browser: `pnpm dev`, then for example
 // http://127.0.0.1:5317/?platform=windows&theme=dark&count=15&window=tray
 // sample=errors|helper, setup=found|fresh|denied|old, netbird=official|own|old|ancient|managed|update|none|off|full,
-// sample=alloff|bare|removed, import=none. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
+// sample=alloff|bare|removed|found|left|wide, import=none. In the Add dialog a URL with "wrong" or a key with "wrong" fails.
 import type { Backend } from "../lib/api";
 import { rememberNetworks } from "../lib/nodata";
 import type { AddError, Change, Hue, Network, Outcome, Service, Snapshot } from "../lib/types";
@@ -67,7 +67,12 @@ export function mock(): Backend {
     },
     overview: {
       helper_version: "0.1.0", networks, exit: null, next: query.get("netbird") === "full" ? null : { interface: `utun${101 + networks.length}`, wg_port: 51821 + networks.length },
-      overlaps: networks.length > 2 ? [{ range: "10.20.0.0/16", networks: ["n0", "n2"], winner: "n0", can_choose: true }] : [],
+      overlaps: query.get("own") ? [{ range: "10.8.0.0/24", networks: ["n0"] }] : [],
+      clashes: networks.length < 5 ? [] : query.get("sample") === "wide"
+        ? [0, 1, 2].map((i) => ({ networks: [`n${i}`, "n4"] as [string, string], ranges: [["10.20.0.0/16", "192.168.1.0/24", "172.20.0.0/16"][i]!] }))
+        : [{ networks: ["n0", "n4"], ranges: ["10.20.0.0/16"] }],
+      kept_off: query.get("sample") === "found" ? [{ network: "n4", by: ["n0"], turned_off: true }]
+        : query.get("sample") === "left" ? [{ network: "n4", by: ["n0"], turned_off: false }] : [],
       events: networks.length ? [
         { at: Date.now(), network: "n3", message: "Sign-in expired. Sign in again to reconnect." },
         { at: Date.now() - 4e5, network: "n0", message: "database switched from relayed to direct" },
@@ -121,7 +126,7 @@ export function mock(): Backend {
     if (c.cmd === "rename") patch((n) => n.id === c.id, { name: c.name });
     if (c.cmd === "set_options") patch((n) => n.id === c.id, { options: c.options });
     if (c.cmd === "set_exit") update({ overview: { ...snap.overview, exit: c.exit } });
-    if (c.cmd === "set_winner") update({ overview: { ...snap.overview, overlaps: snap.overview.overlaps.map((o) => ({ ...o, winner: c.id })) } });
+    if (c.cmd === "dismiss") update({ overview: { ...snap.overview, kept_off: snap.overview.kept_off.filter((k) => !c.networks.includes(k.network)) } });
   };
   const nothing = async () => {};
   return {
@@ -142,7 +147,9 @@ export function mock(): Backend {
       return { id: added.id, browser: true };
     },
     importProfiles: nothing,
-    connect: async (id) => {
+    connect: async (id, off = []) => {
+      patch((n) => off.includes(n.id), { state: "off", wanted: false });
+      update({ overview: { ...snap.overview, kept_off: [] } });
       connect((n) => n.id === id);
       return false;
     },

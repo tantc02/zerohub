@@ -75,5 +75,6 @@ checks.
   there directly.
 - **No kill switch.** When the network of the exit node drops, traffic goes out directly.
 - **Names of overlapping domains** are answered by the network that connected first.
-- **The administrators of a network** decide which routes and domains it offers. ZeroHub settles
-  conflicts between networks; it does not judge what a network offers.
+- **The administrators of a network** decide which routes and domains it offers. ZeroHub keeps
+  networks apart that offer the same addresses; it does not judge what a network offers. A network
+  that begins to offer the addresses of another one turns itself off, not the other.

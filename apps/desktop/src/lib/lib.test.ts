@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { held, list, news, question, rivals } from "./clash";
 import { connection, host, rate } from "./format";
 import { firstFreeHue, offeredHues } from "./hues";
 import { canUpdate, newer, older, source } from "./services";
 import { noPeers, noResources, usualDns } from "./nodata";
-import type { Network, Service } from "./types";
+import type { KeptOff, Network, Overview, Service } from "./types";
 import { beamCenter, beamPath, DEVICE_HEIGHT, HEAD_HEIGHT, layout, minListHeight } from "./layout";
 
 describe("layout", () => {
@@ -116,5 +117,39 @@ describe("no data", () => {
   it("names the device", () => {
     expect(usualDns("macos")).toBe("Your Mac’s usual DNS");
     expect(usualDns("windows")).toBe("Your PC’s usual DNS");
+  });
+});
+
+describe("networks with the same addresses", () => {
+  const net = (id: string, state: Network["state"], wanted = state !== "off") => ({ id, name: id.toUpperCase(), state, wanted }) as Network;
+  const overview = (networks: Network[], kept_off: KeptOff[] = []) => ({
+    networks, kept_off,
+    clashes: [{ networks: ["a", "c"], ranges: ["10.8.0.0/24"] }, { networks: ["b", "c"], ranges: ["10.9.0.0/24"] }],
+  }) as unknown as Overview;
+  const c = net("c", "off");
+
+  it("asks only about networks that have their addresses", () => {
+    const names = (...n: Network[]) => rivals(overview([...n, c]), c).map((r) => r.network.id);
+    expect(names(net("a", "connected"), net("b", "error"))).toEqual(["a", "b"]);
+    expect(names(net("a", "off"), net("b", "needs_login"))).toEqual([]);
+    expect(rivals(overview([net("a", "connected"), c]), net("c", "needs_login"))).toEqual([]);
+    expect(rivals(overview([net("a", "connected"), c]), net("c", "connecting"))).toEqual([]);
+  });
+
+  it("names them", () => {
+    const one = rivals(overview([net("a", "connected"), c]), c);
+    const two = rivals(overview([net("a", "connected"), net("b", "connected"), c]), c);
+    expect([held([]), held(one), held(two)]).toEqual([undefined, "Can’t run with A", "Can’t run with 2 networks"]);
+    expect(question(two)).toContain("These turn off:");
+    expect([list(["A"]), list(["A", "B", "C"]), list(["A", "B", "C", "D"])]).toEqual(["A", "A, B and C", "4 networks"]);
+  });
+
+  it("tells about a network until it is on again", () => {
+    const found = { network: "c", by: ["a"], turned_off: true };
+    expect(news(overview([net("a", "connected"), c], [found]))).toMatchObject({
+      title: "C was turned off", body: "It uses the same addresses as A (10.8.0.0/24), so they can’t be on together.", switchTo: "c",
+    });
+    expect(news(overview([net("a", "off"), net("c", "connected")], [found]))).toBeUndefined();
+    expect(news(overview([net("a", "connected"), c], [{ ...found, turned_off: false }]))?.title).toBe("C stayed off");
   });
 });

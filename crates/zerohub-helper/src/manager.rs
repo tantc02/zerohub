@@ -1,14 +1,17 @@
 //! Answers requests: keeps the list of networks and hands work to the task of each.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ipnet::IpNet;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot};
+use zerohub_core::arbiter::shared;
 use zerohub_core::model::{
-    Choice, ExitChoice, Fault, Hue, Network, NextNetwork, Options, Overview, Provider, Request, Response, SYSTEM_ID, ServiceState, State,
-    validate_management_url, validate_name,
+    Choice, Clash, ExitChoice, Fault, Hue, Network, NextNetwork, Options, Overview, Provider, Request, Response, SYSTEM_ID, ServiceState,
+    State,
+    NetworkView, validate_management_url, validate_name,
 };
 use zerohub_core::provider::{Binary, Mode, Paths, engine};
 
@@ -18,6 +21,11 @@ use crate::hostdns;
 use crate::store::{Store, new_id};
 use crate::system;
 use crate::task::{self, Order};
+
+/// How many shared ranges are listed. More of them do not help anyone.
+pub const SHOWN: usize = 5;
+/// Between two saves of what the networks themselves cause.
+const SAVE_PAUSE: Duration = Duration::from_secs(2);
 
 const OFF: &str = "NetBird is turned off. Choose one in Services first.";
 
@@ -31,6 +39,8 @@ pub struct Config {
 pub struct Shared {
     pub cfg: Config,
     board: StdMutex<Board>,
+    /// The board has something the manager should save.
+    pub changed: Notify,
 }
 
 impl Shared {
@@ -67,25 +77,97 @@ pub struct Manager {
     switching: Mutex<()>,
 }
 
+/// The networks that are on and share addresses with this one. Empty while its addresses are not known.
+fn rivals(board: &Board, networks: &[Network], net: &Network, on: &[String]) -> Vec<(String, BTreeSet<IpNet>)> {
+    let addresses = |n: &Network| {
+        let reach = board.reaches.get(&n.id)?;
+        Some(if n.options.accept_routes { reach.addresses(&n.disabled_routes) } else { [reach.overlay].into() })
+    };
+    let Some(mine) = addresses(net) else { return vec![] };
+    let others = networks.iter().filter(|n| n.id != net.id && on.contains(&n.id));
+    let common = |n: &Network| Some((n.id.clone(), shared(&mine, &addresses(n)?)));
+    others.filter_map(common).filter(|(_, ranges)| !ranges.is_empty()).collect()
+}
+
+/// A network that failed is tried again, so it keeps its addresses. One that waits for a sign-in does not.
+fn holds(view: &NetworkView) -> bool {
+    view.wanted && view.state != State::NeedsLogin
+}
+
+fn clashes(board: &Board, networks: &[Network]) -> Vec<Clash> {
+    let all: Vec<String> = networks.iter().map(|n| n.id.clone()).collect();
+    let mut out = vec![];
+    for (i, net) in networks.iter().enumerate() {
+        for (other, ranges) in rivals(board, networks, net, &all[i + 1..]) {
+            out.push(Clash { networks: [net.id.clone(), other], ranges: first(ranges) });
+        }
+    }
+    out
+}
+
+fn first(ranges: impl IntoIterator<Item = IpNet>) -> Vec<IpNet> {
+    ranges.into_iter().take(SHOWN).collect()
+}
+
 impl Manager {
     pub async fn start(cfg: Config) -> Result<Arc<Self>> {
-        let store = Store::open(&cfg.paths.state)?;
+        let mut store = Store::open(&cfg.paths.state)?;
         let tunnel = cfg.mode == Mode::Tunnel;
         if tunnel {
             hostdns::clear_all()?;
         }
-        let board = Board { preferences: store.data.preferences.clone(), ..Default::default() };
-        let shared = Arc::new(Shared { cfg, board: StdMutex::new(board) });
+        let networks = &store.data.networks;
+        let reaches = networks.iter().filter_map(|n| Some((n.id.clone(), n.reach.clone()?))).collect();
+        let board = Board { preferences: store.data.preferences.clone(), reaches, ..Default::default() };
+        let mut on: Vec<String> = vec![];
+        for net in networks.iter().filter(|n| n.enabled && n.options.auto_connect) {
+            if rivals(&board, networks, net, &on).is_empty() {
+                on.push(net.id.clone());
+            }
+        }
+        // Two with the same addresses were both saved as on by an older version, or got new routes since.
+        store.data.networks.iter_mut().filter(|n| n.options.auto_connect).for_each(|n| n.enabled &= on.contains(&n.id));
+        let shared = Arc::new(Shared { cfg, board: StdMutex::new(board), changed: Notify::new() });
         if tunnel {
             // Before any network connects, so that the installed client comes first.
             system::start(shared.clone()).await;
         }
         let mut tasks = HashMap::new();
         for net in &store.data.networks {
-            let wanted = net.enabled && net.options.auto_connect;
+            let wanted = on.contains(&net.id);
             tasks.insert(net.id.clone(), task::spawn(shared.clone(), net.clone(), wanted));
         }
-        Ok(Arc::new(Self { shared, inner: Mutex::new(Inner { store, tasks }), switching: Mutex::default() }))
+        let manager = Arc::new(Self { shared, inner: Mutex::new(Inner { store, tasks }), switching: Mutex::default() });
+        let this = manager.clone();
+        tokio::spawn(async move {
+            loop {
+                this.shared.changed.notified().await;
+                if let Err(e) = this.keep().await {
+                    eprintln!("save the networks: {e:#}");
+                }
+                tokio::time::sleep(SAVE_PAUSE).await;
+            }
+        });
+        Ok(manager)
+    }
+
+    /// Saves what the networks found out on their own.
+    async fn keep(&self) -> Result<()> {
+        let mut inner = self.inner.lock().await;
+        let mut dirty = false;
+        {
+            let mut board = self.shared.board();
+            let turned_off = std::mem::take(&mut board.turned_off);
+            for net in &mut inner.store.data.networks {
+                let reach = board.reaches.get(&net.id);
+                let enabled = net.enabled && !turned_off.contains(&net.id);
+                if net.reach.as_ref() != reach || net.enabled != enabled {
+                    (net.reach, net.enabled) = (reach.cloned(), enabled);
+                    dirty = true;
+                }
+            }
+        }
+        if dirty { inner.store.save() } else { Ok(()) }
     }
 
     pub async fn handle(&self, request: Request) -> Response {
@@ -101,9 +183,10 @@ impl Manager {
                 let id = self.add(provider, &name, &management_url, hue).await?;
                 return self.view(&id);
             }
-            Request::Connect { id, setup_key } => {
+            Request::Connect { id, setup_key, switch } => {
                 let provider = self.inner.lock().await.store.get(&id)?.provider;
                 ensure!(self.shared.choice(provider) != Choice::Off, OFF);
+                self.make_room(&id, &switch).await?;
                 self.set_enabled(&id, true).await?;
                 self.order(&id, |reply| Order::Connect { setup_key, reply }).await?;
                 return self.view(&id);
@@ -116,11 +199,14 @@ impl Manager {
             Request::Remove { id } => self.remove(&id).await?,
             Request::Rename { id, name } => self.rename(&id, &name).await?,
             Request::ConnectAll { auto_only } => self.connect_all(auto_only).await?,
-            Request::DisconnectAll => self.disconnect_all().await?,
+            Request::DisconnectAll => {
+                self.shared.board().kept_off.clear();
+                self.turn_off(|_| true).await?;
+            }
             Request::SetOptions { id, options } => self.set_options(&id, options).await?,
             Request::SetRoute { id, route, enabled } => self.set_route(&id, route, enabled).await?,
             Request::SetExit { exit } => self.set_exit(exit).await?,
-            Request::SetWinner { range, id } => self.set_winner(range, id).await?,
+            Request::Dismiss { networks } => self.shared.board().kept_off.retain(|k| !networks.contains(&k.network)),
             Request::Use { provider, choice } => self.use_client(provider, choice).await?,
         }
         Ok(Response::Done)
@@ -145,7 +231,9 @@ impl Manager {
             helper_version: env!("CARGO_PKG_VERSION").into(),
             services,
             networks: managed.chain(board.views.get(SYSTEM_ID)).cloned().collect(),
-            overlaps: board.arbiter.overlaps(&board.preferences),
+            overlaps: board.arbiter.overlaps(),
+            clashes: clashes(&board, &inner.store.data.networks),
+            kept_off: board.kept_off.clone(),
             exit: board.preferences.exit.clone(),
             events: board.events.iter().cloned().collect(),
             next,
@@ -178,6 +266,7 @@ impl Manager {
             options: Options::default(),
             disabled_routes: Default::default(),
             enabled: false,
+            reach: None,
         };
         inner.store.data.networks.push(net.clone());
         if let Err(e) = inner.store.save() {
@@ -209,7 +298,6 @@ impl Manager {
         }
         let data = &mut inner.store.data;
         data.networks.retain(|n| n.id != id);
-        data.preferences.winners.retain(|_, winner| winner != id);
         if data.preferences.exit.as_ref().is_some_and(|e| e.network == id) {
             data.preferences.exit = None;
         }
@@ -218,6 +306,12 @@ impl Manager {
         board.preferences = inner.store.data.preferences.clone();
         board.views.remove(id);
         board.events.retain(|e| e.network != id);
+        board.reaches.remove(id);
+        board.turned_off.remove(id);
+        for kept in &mut board.kept_off {
+            kept.by.retain(|other| other != id);
+        }
+        board.kept_off.retain(|k| k.network != id && !k.by.is_empty());
         Ok(())
     }
 
@@ -234,12 +328,43 @@ impl Manager {
 
     async fn set_enabled(&self, id: &str, enabled: bool) -> Result<()> {
         let mut inner = self.inner.lock().await;
+        // The user decided anew.
+        self.shared.board().turned_off.remove(id);
         let net = inner.store.get(id)?;
         if net.enabled != enabled {
             net.enabled = enabled;
             inner.store.save()?;
         }
         Ok(())
+    }
+
+    /// Turns off the networks that are in the way of this one, if the user agreed to every one.
+    async fn make_room(&self, id: &str, agreed: &[String]) -> Result<()> {
+        let rivals: Vec<String> = {
+            let inner = self.inner.lock().await;
+            let networks = &inner.store.data.networks;
+            let net = networks.iter().find(|n| n.id == id).context("no such network")?;
+            let mut board = self.shared.board();
+            // Whether a sign-in succeeds is open, so nothing is turned off for it yet.
+            if board.views.get(id).is_some_and(|v| holds(v) || v.state == State::NeedsLogin) {
+                board.kept_off.clear();
+                return Ok(());
+            }
+            let on: Vec<String> = board.views.values().filter(|v| holds(v)).map(|v| v.id.clone()).collect();
+            let rivals: Vec<String> = rivals(&board, networks, net, &on).into_iter().map(|(id, _)| id).collect();
+            if !rivals.iter().all(|r| agreed.contains(r)) {
+                let verb = if rivals.len() == 1 { "is" } else { "are" };
+                bail!(
+                    "{} uses the same addresses as {}, which {verb} on. They can’t be on together.",
+                    net.name,
+                    board.names(&rivals)
+                );
+            }
+            // The new decision makes old news pointless.
+            board.kept_off.clear();
+            rivals
+        };
+        self.turn_off(|n| rivals.contains(&n.id)).await
     }
 
     /// Sends an order to a network and waits until it was carried out.
@@ -255,13 +380,42 @@ impl Manager {
         let mut ids = vec![];
         let shared = &self.shared;
         let paths = &self.shared.cfg.paths;
+        // Asked now, because it needs the board, which is locked below.
+        let usable = |n: &Network| shared.choice(n.provider) != Choice::Off;
+        let usable: Vec<String> = inner.store.data.networks.iter().filter(|n| usable(n)).map(|n| n.id.clone()).collect();
         let starts = |n: &Network| {
-            shared.choice(n.provider) != Choice::Off
+            usable.contains(&n.id)
                 && (!auto_only || (n.options.auto_connect && paths.signed_in(&n.id).exists()))
         };
-        for net in inner.store.data.networks.iter_mut().filter(|n| starts(n)) {
-            net.enabled = true;
-            ids.push(net.id.clone());
+        {
+            let mut board = shared.board();
+            if !auto_only {
+                board.kept_off.clear();
+            }
+            let mut on: Vec<String> = board.views.values().filter(|v| holds(v)).map(|v| v.id.clone()).collect();
+            let networks = inner.store.data.networks.clone();
+            // Earlier in the list wins, and the user hears about the others.
+            for net in inner.store.data.networks.iter_mut().filter(|n| starts(n)) {
+                if !on.contains(&net.id) {
+                    let rivals = rivals(&board, &networks, net, &on);
+                    if !rivals.is_empty() {
+                        net.enabled = false;
+                        // At login nobody asked for all of them; the list says it anyway.
+                        if !auto_only {
+                            let ranges: BTreeSet<IpNet> = rivals.iter().flat_map(|(_, r)| r.iter().copied()).collect();
+                            let ranges: Vec<_> = first(ranges).iter().map(ToString::to_string).collect();
+                            board.keep_off(&net.id, rivals.into_iter().map(|(id, _)| id).collect(), &ranges, None);
+                        }
+                        continue;
+                    }
+                    if board.views.get(&net.id).is_none_or(|v| v.state != State::NeedsLogin) {
+                        on.push(net.id.clone());
+                    }
+                }
+                board.turned_off.remove(&net.id);
+                net.enabled = true;
+                ids.push(net.id.clone());
+            }
         }
         inner.store.save()?;
         for id in ids {
@@ -276,18 +430,22 @@ impl Manager {
         Ok(())
     }
 
-    async fn disconnect_all(&self) -> Result<()> {
+    /// Disconnects these networks at the same time, and waits for it.
+    async fn turn_off(&self, which: impl Fn(&Network) -> bool) -> Result<()> {
         let mut inner = self.inner.lock().await;
-        for net in &mut inner.store.data.networks {
-            net.enabled = false;
-        }
-        inner.store.save()?;
+        let Inner { store, tasks } = &mut *inner;
         let mut waits = vec![];
-        for task in inner.tasks.values() {
+        for net in store.data.networks.iter_mut().filter(|n| which(n)) {
+            net.enabled = false;
             let (reply, rx) = oneshot::channel();
-            if task.send(Order::Disconnect { reply }).await.is_ok() {
+            if let Some(task) = tasks.get(&net.id)
+                && task.send(Order::Disconnect { reply }).await.is_ok()
+            {
                 waits.push(rx);
             }
+        }
+        if !waits.is_empty() {
+            store.save()?;
         }
         drop(inner);
         for rx in waits {
@@ -330,19 +488,6 @@ impl Manager {
             ensure!(view.routes.iter().any(|r| r.id == choice.route && r.is_exit()), "no such exit node");
         }
         self.set_preferences(|p| p.exit = exit).await
-    }
-
-    async fn set_winner(&self, range: IpNet, id: String) -> Result<()> {
-        {
-            let board = self.shared.board();
-            let overlaps = board.arbiter.overlaps(&board.preferences);
-            let overlap = overlaps.iter().find(|o| o.range == range).context("this range no longer overlaps")?;
-            ensure!(overlap.can_choose && overlap.networks.contains(&id), "this network cannot carry the range");
-        }
-        self.set_preferences(|p| {
-            p.winners.insert(range, id);
-        })
-        .await
     }
 
     fn full(&self, provider: Provider) -> String {

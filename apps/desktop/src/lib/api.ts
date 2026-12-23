@@ -9,7 +9,8 @@ export interface Backend {
   addNetwork(network: NewNetwork): Promise<{ id: string; browser: boolean }>;
   importProfiles(): Promise<void>;
   /** Connects. True if the network asked for a login and the browser was opened. */
-  connect(id: string): Promise<boolean>;
+  /** `off`: the networks the user agreed to turn off for it. */
+  connect(id: string, off?: string[]): Promise<boolean>;
   /** Gives up a login. `forget` also removes the network that was just added. */
   cancelLogin(id: string, forget: boolean): Promise<void>;
   removeNetwork(id: string): Promise<void>;
@@ -46,7 +47,7 @@ async function tauri(): Promise<Backend> {
     change: (change) => invoke("change", { change }),
     addNetwork: (network) => invoke("add_network", { network }),
     importProfiles: () => invoke("import_profiles"),
-    connect: (id) => invoke("connect", { id }),
+    connect: (id, off = []) => invoke("connect", { id, off }),
     cancelLogin: (id, forget) => invoke("cancel_login", { id, forget }),
     removeNetwork: (id) => invoke("remove_network", { id }),
     copyAddress: (id) => invoke("copy_address", { id }),

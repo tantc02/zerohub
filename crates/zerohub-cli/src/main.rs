@@ -10,8 +10,8 @@ const USAGE: &str = "\
 usage: zerohub list
        zerohub add <name> <management-url> [--no-routes]
        zerohub connect <name> [--setup-key-file <file>]
+       zerohub switch <name>              connects it and turns off networks with the same addresses
        zerohub disconnect <name>
-       zerohub prefer <name> <range>      send an overlapping range through this network
        zerohub exit <name> <route-id>     send internet traffic through an exit node
        zerohub exit none
        zerohub use installed|managed|off  which NetBird runs the networks
@@ -79,9 +79,17 @@ async fn main() -> Result<()> {
             let overview = client.overview().await?;
             overview.networks.iter().for_each(print);
             let name = |id: &str| overview.networks.iter().find(|n| n.id == id).map_or(id.to_owned(), |n| n.name.clone());
+            let join = |ranges: &[_]| ranges.iter().map(ToString::to_string).collect::<Vec<String>>().join(", ");
+            for c in &overview.clashes {
+                println!("can’t be on together: {} and {}, {}", name(&c.networks[0]), name(&c.networks[1]), join(&c.ranges));
+            }
+            for k in &overview.kept_off {
+                let by: Vec<_> = k.by.iter().map(|id| name(id)).collect();
+                println!("{} {}: same addresses as {}", name(&k.network), if k.turned_off { "was turned off" } else { "stayed off" }, by.join(", "));
+            }
             for o in &overview.overlaps {
                 let all: Vec<_> = o.networks.iter().map(|id| name(id)).collect();
-                println!("overlap: {} in {}, used by {}", o.range, all.join(" and "), name(&o.winner));
+                println!("{} is used by the installed client, not by {}", o.range, all.join(", "));
             }
         }
         ["use", which] => {
@@ -112,18 +120,27 @@ async fn main() -> Result<()> {
             }
             println!("added; connect with: zerohub connect \"{name}\"");
         }
-        ["connect", name, ref rest @ ..] if matches!(rest, [] | ["--setup-key-file", _]) => {
+        [verb @ ("connect" | "switch"), name, ref rest @ ..] if matches!((verb, rest), (_, []) | ("connect", ["--setup-key-file", _])) => {
             let setup_key = match rest {
                 [_, file] => Some(std::fs::read_to_string(file).with_context(|| file.to_string())?.trim().to_owned()),
                 _ => None,
             };
             let id = client.find(name).await?.id;
-            client.call(Request::Connect { id: id.clone(), setup_key }).await?;
+            let mut switch = vec![];
+            if verb == "switch" {
+                let clashes = client.overview().await?.clashes;
+                switch.extend(clashes.into_iter().filter(|c| c.networks.contains(&id)).flat_map(|c| c.networks).filter(|n| *n != id));
+            }
+            client.call(Request::Connect { id: id.clone(), setup_key, switch }).await?;
             let mut shown = None;
             loop {
-                let n = client.find(&id).await?;
+                let overview = client.overview().await?;
+                let n = overview.networks.iter().find(|n| n.id == id).context("the network was removed")?.clone();
                 match n.state {
                     State::Connected => return Ok(print(&n)),
+                    State::Off if overview.kept_off.iter().any(|k| k.network == id) => {
+                        bail!("it was turned off, because it uses the same addresses as a network that is on; see: zerohub list")
+                    }
                     State::Error | State::Off => bail!("{}", n.error.unwrap_or_else(|| "disconnected".into())),
                     _ if n.login_url != shown => {
                         if let Some(url) = &n.login_url {
@@ -139,10 +156,6 @@ async fn main() -> Result<()> {
         ["disconnect", name] => {
             let id = client.find(name).await?.id;
             client.call(Request::Disconnect { id }).await?;
-        }
-        ["prefer", name, range] => {
-            let id = client.find(name).await?.id;
-            client.call(Request::SetWinner { range: range.parse().context("invalid range")?, id }).await?;
         }
         ["exit", "none"] => {
             client.call(Request::SetExit { exit: None }).await?;

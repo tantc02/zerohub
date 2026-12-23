@@ -9,7 +9,7 @@ interface App {
   run: (work: Promise<unknown>) => void;
   /** The helper does not run: nothing that needs it can be used. */
   halted: boolean;
-  /** Connects, and opens the login if the network asks for one. */
+  /** Connects, asks first if others have to turn off, and opens the login if the network needs one. */
   signIn: (id: string) => void;
   rename: (id: string) => void;
   remove: (id: string) => void;

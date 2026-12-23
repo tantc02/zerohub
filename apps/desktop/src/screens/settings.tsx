@@ -77,7 +77,7 @@ export function Settings() {
           <SettingRow name={mac ? "Show in menu bar" : "Show in system tray"} note="Switch networks without opening the window">
             <Switch label="Show in menu bar" on={s.tray} onChange={(tray) => set({ tray })} />
           </SettingRow>
-          <SettingRow name="Notify me" note="When a sign-in expires or routes overlap">
+          <SettingRow name="Notify me" note="When a sign-in expires or a network can’t stay on">
             <Switch label="Notify me" on={s.notify} onChange={(notify) => set({ notify })} />
           </SettingRow>
         </div>

@@ -1,10 +1,10 @@
 //! What all network tasks share: the published views, the arbiter and the activity log.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use zerohub_core::arbiter::Arbiter;
-use zerohub_core::model::{Event, Link, NetworkView, Preferences, Problem, Route, State};
+use zerohub_core::model::{Event, KeptOff, Link, NetworkView, Preferences, Problem, Reach, Route, State};
 
 /// Events kept in memory. They name peers and routes, so they are never written to disk.
 const EVENTS: usize = 500;
@@ -15,6 +15,11 @@ pub struct Board {
     pub arbiter: Arbiter,
     pub preferences: Preferences,
     pub events: VecDeque<Event>,
+    /// What each network reaches, as far as it is known.
+    pub reaches: BTreeMap<String, Reach>,
+    pub kept_off: Vec<KeptOff>,
+    /// Turned off by the helper and not by the user. The manager still has to note it.
+    pub turned_off: BTreeSet<String>,
 }
 
 impl Board {
@@ -22,6 +27,30 @@ impl Board {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
         self.events.push_front(Event { at, network: network.to_owned(), message: message.into() });
         self.events.truncate(EVENTS);
+    }
+
+    pub fn names(&self, ids: &[String]) -> String {
+        let names: Vec<&str> = ids.iter().map(|id| self.views.get(id).map_or(id.as_str(), |v| &v.name)).collect();
+        match names.split_last() {
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    }
+
+    /// Notes that a network is off because others use its addresses. `view`: it had connected.
+    pub fn keep_off(&mut self, id: &str, by: Vec<String>, ranges: &[String], view: Option<NetworkView>) {
+        let what = if view.is_some() { "Turned off" } else { "Stayed off" };
+        let verb = if by.len() == 1 { "is on and uses" } else { "are on and use" };
+        let message = format!("{what}. {} {verb} the same addresses, {}", self.names(&by), ranges.join(", "));
+        self.log(id, message);
+        self.kept_off.retain(|k| k.network != id);
+        self.kept_off.push(KeptOff { network: id.to_owned(), by, turned_off: view.is_some() });
+        if let Some(view) = view {
+            self.turned_off.insert(id.to_owned());
+            // Not through `publish`, which would log a plain "Turned off" as well.
+            self.views.insert(id.to_owned(), view);
+        }
     }
 
     /// Replaces the view of a network and logs what changed.

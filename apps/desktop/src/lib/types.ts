@@ -61,11 +61,24 @@ export interface Network {
   warnings: string[];
 }
 
+/** A range the networks go without, because the user's own client uses it. */
 export interface Overlap {
   range: string;
   networks: string[];
-  winner: string;
-  can_choose: boolean;
+}
+
+/** Two networks that use the same addresses. */
+export interface Clash {
+  networks: [string, string];
+  ranges: string[];
+}
+
+/** A network that is off because of others. */
+export interface KeptOff {
+  network: string;
+  by: string[];
+  /** It had connected before its addresses were known. Otherwise it was skipped. */
+  turned_off: boolean;
 }
 
 export interface ExitChoice {
@@ -77,6 +90,8 @@ export interface Overview {
   helper_version: string;
   networks: Network[];
   overlaps: Overlap[];
+  clashes: Clash[];
+  kept_off: KeptOff[];
   exit: ExitChoice | null;
   events: { at: number; network: string; message: string }[];
   next: { interface: string; wg_port: number } | null;
@@ -131,7 +146,7 @@ export type Change =
   | { cmd: "set_options"; id: string; options: Options }
   | { cmd: "set_route"; id: string; route: string; enabled: boolean }
   | { cmd: "set_exit"; exit: ExitChoice | null }
-  | { cmd: "set_winner"; range: string; id: string };
+  | { cmd: "dismiss"; networks: string[] };
 
 export interface NewNetwork {
   provider: Network["provider"];

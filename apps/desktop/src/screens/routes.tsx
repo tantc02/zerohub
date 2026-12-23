@@ -1,43 +1,17 @@
 import { destination, isExit, status } from "../lib/format";
-import { HUES } from "../lib/hues";
 import { usualDns } from "../lib/nodata";
-import type { ExitChoice, Network, Overlap } from "../lib/types";
+import type { ExitChoice, Overlap } from "../lib/types";
 import { useApp } from "../ui/app";
-import { Dot, RadioList, Segments } from "../ui/controls";
+import { Dot, RadioList } from "../ui/controls";
+import { Pairs } from "./clash";
 import { Nothing } from "./empty";
 
-const mix = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
-
-function OverlapCard({ overlap, networks, picture }: { overlap: Overlap; networks: Network[]; picture: boolean }) {
-  const { api, run } = useApp();
-  const holders = overlap.networks.map((id) => networks.find((n) => n.id === id)).filter((n) => n !== undefined);
-  const [a, b] = holders;
-  if (!a || !b) return null;
-  const winner = holders.find((n) => n.id === overlap.winner) ?? a;
+/** The user's own NetBird cannot be turned off from here, so it is no pair like the others. */
+function TakenCard({ overlap }: { overlap: Overlap }) {
   return (
-    <section className="card" style={{ padding: 18, display: "flex", alignItems: "center", gap: 24 }}>
-      {picture && (
-        <svg aria-hidden width="150" height="84" viewBox="0 0 150 84" style={{ flex: "none" }}>
-          <circle cx="54" cy="42" r="40" fill={mix(HUES[a.hue], 12)} stroke={HUES[a.hue]} strokeWidth={winner === a ? 2.5 : 1} />
-          <circle cx="96" cy="42" r="40" fill={mix(HUES[b.hue], 14)} stroke={HUES[b.hue]} strokeWidth={winner === b ? 2.5 : 1} />
-          <path d="M75 8a40 40 0 0 1 0 68a40 40 0 0 1 0-68Z" fill={HUES[winner.hue]} />
-        </svg>
-      )}
-      <div className="grow">
-        <h2 style={{ marginBottom: 2, fontSize: 15, fontWeight: 600 }}>{overlap.range} overlaps</h2>
-        <p className="dim" style={{ marginBottom: overlap.can_choose ? 12 : 0, textWrap: "pretty" }}>
-          {overlap.can_choose
-            ? "Both networks advertise this range. Choose which one gets the traffic; the other keeps its remaining routes."
-            : `Both networks advertise this range. The NetBird app on this device uses it, so ${winner.name} gets the traffic.`}
-        </p>
-        {overlap.can_choose && (
-          <Segments
-            tall label={`Send ${overlap.range} to`} value={winner.id} style={{ flexWrap: "wrap", maxWidth: "100%" }}
-            options={holders.map((n) => ({ value: n.id, label: <><Dot tiny hue={n.hue} state />{n.name}</> }))}
-            onChange={(id) => run(api.change({ cmd: "set_winner", range: overlap.range, id }))}
-          />
-        )}
-      </div>
+    <section className="card" style={{ padding: 18 }}>
+      <h2 style={{ marginBottom: 2, fontSize: 15, fontWeight: 600 }}>{overlap.range} overlaps</h2>
+      <p className="dim pretty">Both networks advertise this range. The NetBird app on this device uses it, so NetBird gets the traffic.</p>
     </section>
   );
 }
@@ -61,23 +35,21 @@ export function useExits() {
   };
 }
 
-export function Routes({ picture, overview }: { picture: boolean; overview: () => void }) {
+export function Routes({ overview }: { overview: () => void }) {
   const { snap } = useApp();
   const { networks, overlaps } = snap.overview;
   const live = networks.filter((n) => n.state === "connected");
   const exits = useExits();
   const rows = live.flatMap((n) => [
-    ...n.routes.filter((r) => r.selected && !isExit(r)).map((r) => {
-      const other = overlaps.find((o) => o.range === r.range && o.winner === n.id)?.networks.find((id) => id !== n.id);
-      const loser = networks.find((x) => x.id === other)?.name;
-      return { key: `${n.id} ${r.id}`, to: destination(r), what: r.id, n, sub: `${n.interface ?? ""}${loser ? `, not ${loser}` : ""}` };
-    }),
+    ...n.routes.filter((r) => r.selected && !isExit(r)).map((r) => (
+      { key: `${n.id} ${r.id}`, to: destination(r), what: r.id, n, sub: n.interface ?? "" }
+    )),
     ...(n.address ? [{ key: n.id, to: subnet(n.address), what: `${n.name} peers`, n, sub: n.interface ?? "" }] : []),
   ]);
   const dns = live.flatMap((n) => n.dns.map((d) => ({ ...d, n })));
   return (
     <div className="page">
-      {overlaps.map((o) => <OverlapCard key={o.range} overlap={o} networks={networks} picture={picture} />)}
+      {overlaps.map((o) => <TakenCard key={o.range} overlap={o} />)}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 28, alignItems: "flex-start" }}>
         <section style={{ flex: "999 1 380px", minWidth: 0 }}>
           {live.length === 0 && (
@@ -128,6 +100,7 @@ export function Routes({ picture, overview }: { picture: boolean; overview: () =
           </div>
         </section>
       </div>
+      <Pairs />
     </div>
   );
 }

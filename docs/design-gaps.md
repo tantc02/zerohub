@@ -17,8 +17,8 @@ already there. Replace the stand-in once there is a design.
 | Restarting the helper is denied or fails | The banner stays |
 | Another failed action, such as an import or a login link that cannot be opened | Nothing visible besides the state |
 | Two networks answer for the same domain | A warning in the command line only |
-| An overlap that the installed client wins | The overlap card without a choice |
-| More than one overlap on the overview | The first one; Routes shows all |
+| A range that the user’s own NetBird uses too. It can’t be turned off from ZeroHub | The former overlap card on Routes, without a choice |
+| Several networks turned off because of their addresses | One notice after the other |
 | Resources of a network that is not connected | The messages of the Peers tab, with "resources". They are only known while connected |
 | The tray panel after the last network was removed | "No networks left", the rest as before the first one |
 | No networks in the list while the helper is starting, stopped or outdated | Nothing is claimed: no "No networks yet", no "Add network" |
@@ -33,7 +33,8 @@ already there. Replace the stand-in once there is a design.
 | The managed copy: version, "Signed by NetBird", updates "Automatic" | "adapted by ZeroHub", "Not signed", "With ZeroHub" | It is not NetBird's own build |
 | On Windows, ZeroHub uses the official NetBird | It always uses its own copy, and Details shows no choice | All daemons of an unchanged NetBird use the same network adapter |
 | Cancel while setting up | No button | Only the prompt takes time, and it has its own Cancel |
-| Networks that use the same addresses can’t be on together. The app asks before it switches, and Routes lists the pairs | They can, and Routes lets the user choose which one gets the traffic. The list of pairs is missing, also with every network off | It would not be true yet. It needs new rules in the helper, which only knows the ranges of connected networks |
+| Turning off the network of the exit node pauses internet traffic, and the question says so | Traffic goes out directly, and the question does not mention it | Saying “paused” would be untrue: there is no kill switch yet, see security.md |
+| “Disconnect all” becomes “Reconnect N” and turns on what was on before | “Connect all”, which skips networks that don’t fit | Not built yet |
 | Tailscale | Not shown | Not supported yet, see [providers.md](providers.md) |
 | Import: "ZeroHub then runs them in place of the NetBird app." | Adds "so turn them off there first" | ZeroHub does not touch the NetBird app. It refuses to connect a network that runs there already |
 | The banner of a stopped helper does not mention the prompt | A sentence says that the system will ask | The prompt should never come as a surprise |
